@@ -14,14 +14,15 @@
 #include "duckdb/parser/statement/create_statement.hpp"
 
 namespace duckdb {
+namespace {
 
-static void CheckColumn(const ColumnDefinition &column) {
+void CheckColumn(const ColumnDefinition &column) {
 	if (column.HasDefaultValue() || column.Generated()) {
 		throw InvalidInputException("schema_mgmt_apply_sql: defaults and generated columns are not supported by M1");
 	}
 }
 
-static void CheckMigration(ClientContext &context, const QualifiedName &target, const string &sql) {
+void CheckMigration(ClientContext &context, const QualifiedName &target, const string &sql) {
 	Parser parser(context);
 	parser.ParseQuery(sql);
 	if (parser.statements.empty()) {
@@ -71,7 +72,7 @@ static void CheckMigration(ClientContext &context, const QualifiedName &target, 
 	}
 }
 
-static string ApplySQL(ClientContext &context, const FunctionParameters &parameters) {
+string ApplySQL(ClientContext &context, const FunctionParameters &parameters) {
 	for (auto &value : parameters.values) {
 		if (value.IsNull()) {
 			throw InvalidInputException("schema_mgmt_apply_sql: arguments must not be NULL");
@@ -110,10 +111,12 @@ static string ApplySQL(ClientContext &context, const FunctionParameters &paramet
 	       ") ON CONFLICT (table_name) DO UPDATE SET current_version = excluded.current_version;";
 }
 
-static void LoadInternal(ExtensionLoader &loader) {
+void LoadInternal(ExtensionLoader &loader) {
 	loader.RegisterFunction(PragmaFunction::PragmaCall(
 	    "schema_mgmt_apply_sql", ApplySQL, {LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::VARCHAR}));
 }
+
+} // namespace
 
 void SchemaManagementExtension::Load(ExtensionLoader &loader) {
 	LoadInternal(loader);
