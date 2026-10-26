@@ -18,7 +18,11 @@ jobs:
     with:
       duckdb_version: v2.0.0
       ci_tools_version: v2.0-cyanoptera
-      extension_name: waddle
+      extension_name: schema_management
+      post_build_command: >-
+        if [ "$DUCKDB_PLATFORM" = "linux_amd64" ]; then
+          python3 test/api/test_atomic_prepare.py --library build/release/src/libduckdb.so;
+        fi
 
   code-quality-check:
     name: Code Quality Check
@@ -26,5 +30,5 @@ jobs:
     with:
       duckdb_version: v2.0.0
       ci_tools_version: v2.0-cyanoptera
-      extension_name: waddle
+      extension_name: schema_management
       format_checks: 'format;tidy'

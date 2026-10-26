@@ -1,0 +1,101 @@
+# name: test/sql/explicit_transaction.test
+# description: Migrations participate in, but never commit, the caller transaction
+# group: [sql]
+
+require schema_management
+
+statement ok
+ATTACH ':memory:' AS txdb;
+
+statement ok
+CREATE TABLE txdb.main.unrelated (id BIGINT);
+
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO txdb.main.unrelated VALUES (1);
+
+statement ok
+PRAGMA schema_mgmt_apply_sql('txdb.main.users', 1, 'CREATE TABLE txdb.main.users (id BIGINT); ALTER TABLE txdb.main.users ADD COLUMN name VARCHAR;');
+
+query I
+SELECT current_version FROM txdb.schema_management.table_versions;
+----
+1
+
+statement ok
+ROLLBACK;
+
+query I
+SELECT count(*) FROM txdb.main.unrelated;
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_tables() WHERE database_name = 'txdb' AND table_name = 'users';
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_schemas() WHERE database_name = 'txdb' AND schema_name = 'schema_management';
+----
+0
+
+# A successful migration commits only when its caller commits.
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO txdb.main.unrelated VALUES (2);
+
+statement ok
+PRAGMA schema_mgmt_apply_sql('txdb.main.users', 1, 'CREATE TABLE txdb.main.users (id BIGINT); ALTER TABLE txdb.main.users ADD COLUMN name VARCHAR;');
+
+statement ok
+COMMIT;
+
+query I
+SELECT * FROM txdb.main.unrelated;
+----
+2
+
+query I
+SELECT current_version FROM txdb.schema_management.table_versions;
+----
+1
+
+# A failing expanded query invalidates the caller transaction; ROLLBACK is required.
+statement ok
+BEGIN;
+
+statement ok
+INSERT INTO txdb.main.unrelated VALUES (3);
+
+statement error
+PRAGMA schema_mgmt_apply_sql('txdb.main.users', 2, 'ALTER TABLE txdb.main.users ADD COLUMN email VARCHAR; ALTER TABLE txdb.main.users ADD COLUMN email VARCHAR;');
+----
+already exists
+
+statement error
+SELECT * FROM txdb.main.unrelated;
+----
+transaction is aborted
+
+statement ok
+ROLLBACK;
+
+query I
+SELECT * FROM txdb.main.unrelated;
+----
+2
+
+query I
+SELECT current_version FROM txdb.schema_management.table_versions;
+----
+1
+
+query I
+SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'txdb' AND table_name = 'users' AND column_name = 'email';
+----
+0

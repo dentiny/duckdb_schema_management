@@ -1,0 +1,141 @@
+# name: test/sql/atomic_migration.test
+# description: Migration DDL and version metadata commit or roll back together
+# group: [sql]
+
+require schema_management
+
+# Loading the extension must not initialize persistent metadata.
+query I
+SELECT count(*) FROM duckdb_schemas() WHERE schema_name = 'schema_management';
+----
+0
+
+statement ok
+ATTACH ':memory:' AS m1;
+
+statement ok
+PRAGMA schema_mgmt_apply_sql('m1.main.users', 1, 'CREATE TABLE m1.main.users (id BIGINT); ALTER TABLE m1.main.users ADD COLUMN name VARCHAR;');
+
+query T
+SELECT column_name FROM information_schema.columns WHERE table_catalog = 'm1' AND table_name = 'users' ORDER BY ordinal_position;
+----
+id
+name
+
+query TI
+SELECT * FROM m1.schema_management.table_versions;
+----
+m1.main.users	1
+
+# A second DDL statement failing must undo the first DDL statement.
+statement error
+PRAGMA schema_mgmt_apply_sql('m1.main.failed', 1, 'CREATE TABLE m1.main.failed (id BIGINT); ALTER TABLE m1.main.failed ADD COLUMN id VARCHAR;');
+----
+already exists
+
+query I
+SELECT count(*) FROM duckdb_tables() WHERE database_name = 'm1' AND table_name = 'failed';
+----
+0
+
+query I
+SELECT count(*) FROM m1.schema_management.table_versions;
+----
+1
+
+# A failed upgrade must preserve both an existing table and its old version.
+statement ok
+INSERT INTO m1.main.users VALUES (42, 'kept');
+
+statement error
+PRAGMA schema_mgmt_apply_sql('m1.main.users', 2, 'ALTER TABLE m1.main.users ADD COLUMN email VARCHAR; ALTER TABLE m1.main.users ADD COLUMN email VARCHAR;');
+----
+already exists
+
+query I
+SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'm1' AND table_name = 'users' AND column_name = 'email';
+----
+0
+
+query IT
+SELECT * FROM m1.main.users;
+----
+42	kept
+
+query I
+SELECT current_version FROM m1.schema_management.table_versions WHERE table_name = 'm1.main.users';
+----
+1
+
+statement ok
+PRAGMA schema_mgmt_apply_sql('m1.main.users', 2, 'ALTER TABLE m1.main.users ADD COLUMN email VARCHAR; ALTER TABLE m1.main.users ADD COLUMN age INTEGER;');
+
+query I
+SELECT current_version FROM m1.schema_management.table_versions WHERE table_name = 'm1.main.users';
+----
+2
+
+# A failing first migration also undoes automatic registry initialization.
+statement ok
+ATTACH ':memory:' AS fresh;
+
+statement error
+PRAGMA schema_mgmt_apply_sql('fresh.main.failed', 1, 'CREATE TABLE fresh.main.failed (id BIGINT); ALTER TABLE fresh.main.failed ADD COLUMN id VARCHAR;');
+----
+already exists
+
+query I
+SELECT count(*) FROM duckdb_schemas() WHERE database_name = 'fresh' AND schema_name = 'schema_management';
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_tables() WHERE database_name = 'fresh' AND table_name = 'failed';
+----
+0
+
+# A metadata error after both DDL statements must undo those DDL statements too.
+statement ok
+ATTACH ':memory:' AS badmeta;
+
+statement ok
+CREATE SCHEMA badmeta.schema_management;
+
+statement ok
+CREATE TABLE badmeta.schema_management.table_versions (table_name VARCHAR PRIMARY KEY, current_version BIGINT NOT NULL CHECK (current_version <> 9));
+
+statement error
+PRAGMA schema_mgmt_apply_sql('badmeta.main.failed', 9, 'CREATE TABLE badmeta.main.failed (id BIGINT); ALTER TABLE badmeta.main.failed ADD COLUMN name VARCHAR;');
+----
+CHECK constraint failed
+
+query I
+SELECT count(*) FROM duckdb_tables() WHERE database_name = 'badmeta' AND table_name = 'failed';
+----
+0
+
+query I
+SELECT count(*) FROM badmeta.schema_management.table_versions;
+----
+0
+
+# Quoted components, apostrophes, and trailing comments cannot break the wrapper.
+statement ok
+CREATE SCHEMA m1."odd.schema";
+
+statement ok
+PRAGMA schema_mgmt_apply_sql('m1."odd.schema"."quote''table"', 1, 'CREATE TABLE m1."odd.schema"."quote''table" (id BIGINT); ALTER TABLE m1."odd.schema"."quote''table" ADD COLUMN name VARCHAR; -- trailing comment');
+
+query I
+SELECT current_version FROM m1.schema_management.table_versions WHERE table_name = 'm1."odd.schema"."quote''table"';
+----
+1
+
+# Identifier matching is case insensitive, including the metadata key.
+statement ok
+PRAGMA schema_mgmt_apply_sql('M1.MAIN.USERS', 3, 'ALTER TABLE m1.main.users ADD COLUMN city VARCHAR;');
+
+query II
+SELECT count(*), max(current_version) FROM m1.schema_management.table_versions WHERE table_name = 'm1.main.users';
+----
+1	3
