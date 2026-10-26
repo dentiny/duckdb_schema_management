@@ -21,7 +21,7 @@ jobs:
       extension_name: schema_management
       post_build_command: >-
         if [ "$DUCKDB_PLATFORM" = "linux_amd64" ]; then
-          python3 test/api/test_atomic_prepare.py --library build/release/src/libduckdb.so;
+          LD_LIBRARY_PATH=build/release/src make test_api_release;
         fi
 
   code-quality-check:

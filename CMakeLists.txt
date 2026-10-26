@@ -19,6 +19,13 @@ set(EXTENSION_SOURCES src/schema_management_extension.cpp)
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
+if(BUILD_UNITTESTS AND NOT BUILD_EXTENSIONS_ONLY)
+  add_executable(schema_management_api_tests test/cpp/test_atomic_prepare.cpp)
+  target_include_directories(schema_management_api_tests
+                             PRIVATE ${CMAKE_SOURCE_DIR}/third_party/catch)
+  target_link_libraries(schema_management_api_tests PRIVATE duckdb)
+endif()
+
 install(
   TARGETS ${EXTENSION_NAME}
   EXPORT "${DUCKDB_EXPORT_SET}"

@@ -32,7 +32,7 @@ expanded statement wrote invalidates the explicit transaction; recovery requires
 rolling back that whole caller transaction.
 
 Preparation and explanation do not write. Client-side preparation through the
-C API expands the PRAGMA for validation and retains the original statement;
+client API expands the PRAGMA for validation and retains the original statement;
 executing it expands it again and runs its statements. SQL PREPARE rejects PRAGMA
 at parsing; EXPLAIN binds its nested PRAGMA without expansion and rejects this query-only PRAGMA. This
 is a documented limitation of the M1 entry point, rather than a preview feature.
@@ -60,6 +60,9 @@ preservation of existing data/version, quoted identifiers, caller commit and
 rollback, invalidated explicit transactions, unsupported input, and read-only
 planning behavior.
 
-The Python standard-library C API tests cover side-effect-free preparation,
+The native C++ API tests cover side-effect-free preparation,
 exactly-once execution per invocation, a failed prepared migration, and visibility
-from a second connection before and after the caller commits.
+from a second connection before and after the caller commits. These use DuckDB's
+bundled Catch framework and run with the `test_api_release`, `test_api_debug`, or
+`test_api_reldebug` Makefile targets. Linux amd64 CI runs the release target after
+building.

@@ -16,14 +16,15 @@ GEN=ninja make reldebug
 make test_reldebug
 ```
 
-The extension has no external library dependencies. For C API preparation tests,
-use the shared library produced by the build (no third-party Python packages are
-needed):
+The extension has no external library dependencies. Run the native C++ API tests,
+built with DuckDB's bundled Catch framework, separately from the SQLLogicTests:
 
 ```sh
-# macOS; use libduckdb.so on Linux
-python3 test/api/test_atomic_prepare.py --library build/reldebug/src/libduckdb.dylib
+make test_api_reldebug
 ```
+
+Linux amd64 CI runs these native API tests after building; the standard test
+targets run the SQLLogicTests.
 
 ## M1 SQL entry point
 
@@ -71,7 +72,7 @@ statement kinds are rejected before execution.
   another catalog within the caller transaction can cause DuckDB to reject the
   migration, following its usual single-writable-catalog rule.
 
-The C API can prepare this PRAGMA without executing any migration SQL; it expands
+The client API can prepare this PRAGMA without executing any migration SQL; it expands
 again on execution. SQL `PREPARE ... AS PRAGMA ...` and `EXPLAIN PRAGMA ...` are
 rejected by DuckDB without writes. Use a direct PRAGMA invocation or the
 client preparation API. A later milestone will provide a read-only plan function.
