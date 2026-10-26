@@ -1,0 +1,133 @@
+# name: test/sql/migration_visibility.test
+# description: Named SQL connections observe migration changes only after commit
+# group: [sql]
+
+require schema_management
+
+statement ok
+ATTACH ':memory:' AS visibility;
+
+statement ok
+CREATE TABLE visibility.main.unrelated (id BIGINT);
+
+# Establish the observer before the writer changes anything.
+query I observer
+SELECT count(*) FROM visibility.main.unrelated;
+----
+0
+
+statement ok writer
+BEGIN;
+
+statement ok writer
+INSERT INTO visibility.main.unrelated VALUES (42);
+
+statement ok writer
+PRAGMA schema_mgmt_apply_sql('visibility.main.users', 1, 'CREATE TABLE visibility.main.users (id BIGINT); ALTER TABLE visibility.main.users ADD COLUMN name VARCHAR;');
+
+query I writer
+SELECT current_version FROM visibility.schema_management.table_versions;
+----
+1
+
+query I writer
+SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'visibility' AND table_name = 'users';
+----
+2
+
+query I observer
+SELECT count(*) FROM visibility.main.unrelated;
+----
+0
+
+query I observer
+SELECT count(*) FROM duckdb_tables() WHERE database_name = 'visibility' AND table_name = 'users';
+----
+0
+
+query I observer
+SELECT count(*) FROM duckdb_schemas() WHERE database_name = 'visibility' AND schema_name = 'schema_management';
+----
+0
+
+statement ok writer
+COMMIT;
+
+query I observer
+SELECT * FROM visibility.main.unrelated;
+----
+42
+
+query TI observer
+SELECT * FROM visibility.schema_management.table_versions;
+----
+visibility.main.users	1
+
+query T observer
+SELECT column_name FROM information_schema.columns WHERE table_catalog = 'visibility' AND table_name = 'users' ORDER BY ordinal_position;
+----
+id
+name
+
+# A pending upgrade must expose neither new columns nor the new version.
+statement ok writer
+BEGIN;
+
+statement ok writer
+PRAGMA schema_mgmt_apply_sql('visibility.main.users', 2, 'ALTER TABLE visibility.main.users ADD COLUMN email VARCHAR; ALTER TABLE visibility.main.users ADD COLUMN age INTEGER;');
+
+query I writer
+SELECT current_version FROM visibility.schema_management.table_versions;
+----
+2
+
+query I writer
+SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'visibility' AND table_name = 'users';
+----
+4
+
+query I observer
+SELECT current_version FROM visibility.schema_management.table_versions;
+----
+1
+
+query I observer
+SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'visibility' AND table_name = 'users';
+----
+2
+
+statement ok writer
+ROLLBACK;
+
+query I observer
+SELECT current_version FROM visibility.schema_management.table_versions;
+----
+1
+
+query I observer
+SELECT count(*) FROM information_schema.columns WHERE table_catalog = 'visibility' AND table_name = 'users';
+----
+2
+
+# The same upgrade can then be committed and becomes visible atomically.
+statement ok writer
+BEGIN;
+
+statement ok writer
+PRAGMA schema_mgmt_apply_sql('visibility.main.users', 2, 'ALTER TABLE visibility.main.users ADD COLUMN email VARCHAR; ALTER TABLE visibility.main.users ADD COLUMN age INTEGER;');
+
+statement ok writer
+COMMIT;
+
+query I observer
+SELECT current_version FROM visibility.schema_management.table_versions;
+----
+2
+
+query T observer
+SELECT column_name FROM information_schema.columns WHERE table_catalog = 'visibility' AND table_name = 'users' ORDER BY ordinal_position;
+----
+id
+name
+email
+age

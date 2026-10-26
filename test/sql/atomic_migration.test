@@ -139,3 +139,40 @@ query II
 SELECT count(*), max(current_version) FROM m1.schema_management.table_versions WHERE table_name = 'm1.main.users';
 ----
 1	3
+
+# A direct invocation executes once; repeating it must execute the DDL again.
+statement ok
+PRAGMA schema_mgmt_apply_sql('m1.main.invocation', 1, 'CREATE TABLE m1.main.invocation (id BIGINT); ALTER TABLE m1.main.invocation ADD COLUMN name VARCHAR;');
+
+statement ok
+INSERT INTO m1.main.invocation VALUES (42, 'kept');
+
+statement error
+PRAGMA schema_mgmt_apply_sql('m1.main.invocation', 1, 'CREATE TABLE m1.main.invocation (id BIGINT); ALTER TABLE m1.main.invocation ADD COLUMN name VARCHAR;');
+----
+already exists
+
+query IT
+SELECT * FROM m1.main.invocation;
+----
+42	kept
+
+query II
+SELECT count(*), max(current_version) FROM m1.schema_management.table_versions WHERE table_name = 'm1.main.invocation';
+----
+1	1
+
+# Correcting and retrying an earlier failed invocation must run afresh.
+statement ok
+PRAGMA schema_mgmt_apply_sql('m1.main.failed', 1, 'CREATE TABLE m1.main.failed (id BIGINT); ALTER TABLE m1.main.failed ADD COLUMN name VARCHAR;');
+
+query T
+SELECT column_name FROM information_schema.columns WHERE table_catalog = 'm1' AND table_name = 'failed' ORDER BY ordinal_position;
+----
+id
+name
+
+query II
+SELECT count(*), max(current_version) FROM m1.schema_management.table_versions WHERE table_name = 'm1.main.failed';
+----
+1	1

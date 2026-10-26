@@ -31,11 +31,11 @@ uses it and leaves the final commit/rollback to the caller. A failure after an
 expanded statement wrote invalidates the explicit transaction; recovery requires
 rolling back that whole caller transaction.
 
-Preparation and explanation do not write. Client-side preparation through the
-client API expands the PRAGMA for validation and retains the original statement;
-executing it expands it again and runs its statements. SQL PREPARE rejects PRAGMA
-at parsing; EXPLAIN binds its nested PRAGMA without expansion and rejects this query-only PRAGMA. This
-is a documented limitation of the M1 entry point, rather than a preview feature.
+SQL PREPARE rejects PRAGMA at parsing; EXPLAIN binds its nested PRAGMA without
+expansion and rejects this query-only PRAGMA. The SQL tests verify that neither
+operation writes. Client API preparation is a separate DuckDB execution path and
+is not exercised by these SQL tests. This is a documented limitation of the M1
+entry point, rather than a preview feature.
 
 ## Supported scope
 
@@ -60,9 +60,9 @@ preservation of existing data/version, quoted identifiers, caller commit and
 rollback, invalidated explicit transactions, unsupported input, and read-only
 planning behavior.
 
-The native C++ API tests cover side-effect-free preparation,
-exactly-once execution per invocation, a failed prepared migration, and visibility
-from a second connection before and after the caller commits. These use DuckDB's
-bundled Catch framework and run with the `test_api_release`, `test_api_debug`, or
-`test_api_reldebug` Makefile targets. Linux amd64 CI runs the release target after
-building.
+Named writer/observer connections verify that uncommitted business data, DDL,
+registry creation, and version updates are hidden from another connection, become
+visible together on commit, and remain unchanged on rollback. Repeated direct
+invocations and retrying a corrected failed migration exercise fresh execution
+without cached results or duplicate metadata. All tests run through the standard
+SQLLogicTest targets; there is no separate API test executable.

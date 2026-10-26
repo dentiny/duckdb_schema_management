@@ -16,15 +16,10 @@ GEN=ninja make reldebug
 make test_reldebug
 ```
 
-The extension has no external library dependencies. Run the native C++ API tests,
-built with DuckDB's bundled Catch framework, separately from the SQLLogicTests:
-
-```sh
-make test_api_reldebug
-```
-
-Linux amd64 CI runs these native API tests after building; the standard test
-targets run the SQLLogicTests.
+The extension has no external library dependencies. All extension tests are
+SQLLogicTests in `test/sql`, run by the standard Makefile test targets locally
+and in CI. Named connections exercise transaction visibility without a separate
+API test program.
 
 ## M1 SQL entry point
 
@@ -72,10 +67,10 @@ statement kinds are rejected before execution.
   another catalog within the caller transaction can cause DuckDB to reject the
   migration, following its usual single-writable-catalog rule.
 
-The client API can prepare this PRAGMA without executing any migration SQL; it expands
-again on execution. SQL `PREPARE ... AS PRAGMA ...` and `EXPLAIN PRAGMA ...` are
-rejected by DuckDB without writes. Use a direct PRAGMA invocation or the
-client preparation API. A later milestone will provide a read-only plan function.
+SQL `PREPARE ... AS PRAGMA ...` and `EXPLAIN PRAGMA ...` are rejected by DuckDB
+without writes. The SQL tests verify those rejections and the absence of schema
+or metadata changes. Use a direct PRAGMA invocation. A later milestone will
+provide a read-only plan function.
 
 See [the execution note](docs/atomic_execution.md) for the implementation contract
 and [milestone 1](https://github.com/dentiny/duckdb_schema_management/issues/1) for
