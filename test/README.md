@@ -1,7 +1,7 @@
 # Testing this extension
-All extension tests are SQLLogicTests in the `sql` directory. They cover migration
-atomicity, explicit transactions, validation, repeated execution, persistence,
-and transaction visibility using named writer/observer connections.
+All extension tests are SQLLogicTests in the `sql` directory. Three focused files
+cover atomic commit/rollback, caller transactions with connection isolation, and
+validation/planning without writes.
 
 The root makefile contains targets to build and run all of these tests. To run the SQLLogicTests:
 ```bash

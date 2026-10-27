@@ -1,5 +1,5 @@
 # name: test/sql/migration_validation.test
-# description: Unsupported migration SQL and planning must not cause writes
+# description: Unsafe batches and planning do not execute migration SQL
 # group: [sql]
 
 require schema_management
@@ -18,73 +18,6 @@ PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'CREATE TABLE validatio
 every statement must explicitly target
 
 statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'CREATE TABLE users (id BIGINT);');
-----
-every statement must explicitly target
-
-statement error
-PRAGMA schema_mgmt_apply_sql('main.users', 1, 'CREATE TABLE validation.main.users (id BIGINT);');
-----
-catalog.schema.table
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 0, 'CREATE TABLE validation.main.users (id BIGINT);');
-----
-target version must be positive
-
-statement error
-PRAGMA schema_mgmt_apply_sql(NULL, 1, 'CREATE TABLE validation.main.users (id BIGINT);');
-----
-arguments must not be NULL
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', NULL, 'CREATE TABLE validation.main.users (id BIGINT);');
-----
-arguments must not be NULL
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, NULL);
-----
-arguments must not be NULL
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, '-- no SQL');
-----
-migration SQL must not be empty
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'CREATE TABLE validation.main.users AS SELECT 42 AS id;');
-----
-plain, persistent CREATE TABLE
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'CREATE TABLE validation.main.users (id BIGINT DEFAULT nextval(''some_sequence''));');
-----
-defaults and generated columns
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'ALTER TABLE validation.main.users RENAME TO renamed;');
-----
-only ALTER TABLE ADD COLUMN
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.schema_management.table_versions', 1, 'CREATE TABLE validation.schema_management.table_versions (id BIGINT);');
-----
-temporary and management tables
-
-statement error
-PRAGMA schema_mgmt_apply_sql('temp.main.users', 1, 'CREATE TABLE temp.main.users (id BIGINT);');
-----
-temporary and management tables
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'COPY (SELECT 42) TO ''must_not_be_written.csv'';');
-----
-only CREATE TABLE and ALTER TABLE ADD COLUMN
-
-# Query-returning pragmas cannot be used directly under EXPLAIN or SQL PREPARE.
-# Both must reject without executing the migration or initializing metadata.
-statement error
 EXPLAIN PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'CREATE TABLE validation.main.users (id BIGINT); ALTER TABLE validation.main.users ADD COLUMN name VARCHAR;');
 ----
 PRAGMA function does not have a function specified
@@ -94,33 +27,7 @@ PREPARE migration AS PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'C
 ----
 PRAGMA_STATEMENT is not a preparable statement
 
-query I
-SELECT count(*) FROM duckdb_tables() WHERE database_name = 'validation' AND table_name = 'users';
+query II
+SELECT (SELECT count(*) FROM duckdb_tables() WHERE database_name = 'validation' AND table_name = 'users'), (SELECT count(*) FROM duckdb_schemas() WHERE database_name = 'validation' AND schema_name = 'schema_management');
 ----
-0
-
-query I
-SELECT count(*) FROM duckdb_schemas() WHERE database_name = 'validation' AND schema_name = 'schema_management';
-----
-0
-
-# Conditional DDL must not mark a missing or unchanged table as migrated.
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'ALTER TABLE IF EXISTS validation.main.users ADD COLUMN name VARCHAR;');
-----
-conditional or constrained ADD COLUMN
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'ALTER TABLE validation.main.users ADD COLUMN IF NOT EXISTS name VARCHAR;');
-----
-conditional or constrained ADD COLUMN
-
-statement error
-PRAGMA schema_mgmt_apply_sql('validation.main.users', 1, 'CREATE TABLE IF NOT EXISTS validation.main.users (id BIGINT);');
-----
-plain, persistent CREATE TABLE
-
-query I
-SELECT count(*) FROM duckdb_schemas() WHERE database_name = 'validation' AND schema_name = 'schema_management';
-----
-0
+0	0

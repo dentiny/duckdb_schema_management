@@ -54,15 +54,10 @@ version-chain validation. Those belong to the subsequent milestones.
 
 ## Verification
 
-The SQLLogicTests cover successful multi-DDL application, failure at the second
-DDL, failure at the version upsert, rollback of first-use registry initialization,
-preservation of existing data/version, quoted identifiers, caller commit and
-rollback, invalidated explicit transactions, unsupported input, and read-only
-planning behavior.
-
-Named writer/observer connections verify that uncommitted business data, DDL,
-registry creation, and version updates are hidden from another connection, become
-visible together on commit, and remain unchanged on rollback. Repeated direct
-invocations and retrying a corrected failed migration exercise fresh execution
-without cached results or duplicate metadata. All tests run through the standard
-SQLLogicTest targets; there is no separate API test executable.
+Three focused SQLLogicTests cover successful multi-DDL application, rollback at
+the second DDL or metadata write, and rollback of first-use registry creation.
+Named writer/observer connections verify caller-controlled commit and rollback,
+isolation of uncommitted changes, and invalidation after an execution failure.
+The validation test checks transaction-control and cross-table rejection, plus
+SQL PREPARE/EXPLAIN rejection without writes. All tests run through the standard
+SQLLogicTest targets.
