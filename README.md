@@ -100,24 +100,3 @@ FROM _duck_schema.table_versions
 WHERE target_schema = 'main' AND target_table = 'users'
 ORDER BY version;
 ```
-
-## Building & Testing
-
-Initialize submodules (if not cloned with `--recurse-submodules`):
-
-```sh
-git submodule update --init --recursive
-```
-
-Build and run SQL tests:
-
-```sh
-GEN=ninja make
-GEN=ninja make test
-```
-
-Format C++ and CMake files:
-
-```sh
-make format-all
-```
