@@ -40,6 +40,12 @@ struct RollbackRequest {
 	int64_t steps = 1;
 };
 
+struct ReplayRequest {
+	TableIdentifier target;
+	bool has_target_version = false;
+	int64_t target_version = 0; // inclusive
+};
+
 struct RollbackResult {
 	TableIdentifier target;
 	int64_t from_version = 0; // inclusive
@@ -50,7 +56,11 @@ struct RollbackResult {
 
 class SchemaManager {
 public:
+	// Applies a new roll-forward SQL version (cur + 1), truncating any rolled-back future versions.
 	static EvolveResult EvolveForwardOne(ClientContext &context, const EvolveRequest &request);
+	// Replays stored roll-forward SQL versions from current version up to target_version (or cur + 1).
+	static EvolveResult ReplayToVersion(ClientContext &context, const ReplayRequest &request);
+	// Rolls back N applied versions in reverse order, preserving stored SQL as ROLLED_BACK.
 	static RollbackResult RollbackN(ClientContext &context, const RollbackRequest &request);
 };
 

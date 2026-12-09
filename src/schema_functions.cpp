@@ -34,19 +34,15 @@ struct EvolveBindData : public TableFunctionData {
 	EvolveRequest request;
 };
 
+struct ReplayBindData : public TableFunctionData {
+	ReplayRequest request;
+};
+
 struct SingleRowState : public GlobalTableFunctionState {
 	bool done = false;
 };
 
-unique_ptr<FunctionData> EvolveBind(ClientContext &context, TableFunctionBindInput &input,
-                                    vector<LogicalType> &return_types, vector<Identifier> &names) {
-	auto bind_data = make_uniq<EvolveBindData>();
-	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
-	                             ExtractRequiredString(input.inputs[0], "table_name")};
-	bind_data->request.roll_forward_sql = ExtractRequiredString(input.inputs[1], "roll_forward_sql");
-	bind_data->request.rollback_sql = ExtractRequiredString(input.inputs[2], "rollback_sql");
-	bind_data->request.description = ExtractOptionalVarcharParam(input.named_parameters, "description");
-
+void AddEvolveOutputColumns(vector<LogicalType> &return_types, vector<Identifier> &names) {
 	names.emplace_back("target_schema");
 	return_types.emplace_back(LogicalType::VARCHAR);
 
@@ -64,7 +60,43 @@ unique_ptr<FunctionData> EvolveBind(ClientContext &context, TableFunctionBindInp
 
 	names.emplace_back("table_definition");
 	return_types.emplace_back(LogicalType::VARCHAR);
+}
 
+void WriteEvolveResult(const EvolveResult &res, DataChunk &output) {
+	output.SetValue(0, 0, Value(res.target.schema));
+	output.SetValue(1, 0, Value(res.target.table));
+	output.SetValue(2, 0, Value::BIGINT(res.previous_version));
+	output.SetValue(3, 0, Value::BIGINT(res.new_version));
+	output.SetValue(4, 0, Value(res.status));
+	output.SetValue(5, 0, res.table_definition);
+	output.SetCardinality(1);
+}
+
+unique_ptr<FunctionData> EvolveBind(ClientContext &context, TableFunctionBindInput &input,
+                                    vector<LogicalType> &return_types, vector<Identifier> &names) {
+	auto bind_data = make_uniq<EvolveBindData>();
+	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
+	                             ExtractRequiredString(input.inputs[0], "table_name")};
+	bind_data->request.roll_forward_sql = ExtractRequiredString(input.inputs[1], "roll_forward_sql");
+	bind_data->request.rollback_sql = ExtractRequiredString(input.inputs[2], "rollback_sql");
+	bind_data->request.description = ExtractOptionalVarcharParam(input.named_parameters, "description");
+	AddEvolveOutputColumns(return_types, names);
+	return std::move(bind_data);
+}
+
+unique_ptr<FunctionData> ReplayBind(ClientContext &context, TableFunctionBindInput &input,
+                                    vector<LogicalType> &return_types, vector<Identifier> &names) {
+	auto bind_data = make_uniq<ReplayBindData>();
+	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
+	                             ExtractRequiredString(input.inputs[0], "table_name")};
+	if (input.inputs.size() >= 2) {
+		if (input.inputs[1].IsNull()) {
+			throw InvalidInputException("target_version cannot be NULL");
+		}
+		bind_data->request.has_target_version = true;
+		bind_data->request.target_version = input.inputs[1].GetValue<int64_t>();
+	}
+	AddEvolveOutputColumns(return_types, names);
 	return std::move(bind_data);
 }
 
@@ -80,15 +112,19 @@ void EvolveExecute(ClientContext &context, TableFunctionInput &data, DataChunk &
 	}
 
 	const auto &bind_data = data.bind_data->Cast<EvolveBindData>();
-	auto res = SchemaManager::EvolveForwardOne(context, bind_data.request);
+	WriteEvolveResult(SchemaManager::EvolveForwardOne(context, bind_data.request), output);
+	state.done = true;
+}
 
-	output.SetValue(0, 0, Value(res.target.schema));
-	output.SetValue(1, 0, Value(res.target.table));
-	output.SetValue(2, 0, Value::BIGINT(res.previous_version));
-	output.SetValue(3, 0, Value::BIGINT(res.new_version));
-	output.SetValue(4, 0, Value(res.status));
-	output.SetValue(5, 0, res.table_definition);
-	output.SetCardinality(1);
+void ReplayExecute(ClientContext &context, TableFunctionInput &data, DataChunk &output) {
+	auto &state = data.global_state->Cast<SingleRowState>();
+	if (state.done) {
+		output.SetCardinality(0);
+		return;
+	}
+
+	const auto &bind_data = data.bind_data->Cast<ReplayBindData>();
+	WriteEvolveResult(SchemaManager::ReplayToVersion(context, bind_data.request), output);
 	state.done = true;
 }
 
@@ -159,6 +195,15 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	    .AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA))
 	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
 	evolve_set.AddFunction(evolve_inline);
+
+	TableFunction replay_one({LogicalType::VARCHAR}, ReplayExecute, ReplayBind, SingleRowInitGlobal);
+	replay_one.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	evolve_set.AddFunction(replay_one);
+
+	TableFunction replay_to({LogicalType::VARCHAR, LogicalType::BIGINT}, ReplayExecute, ReplayBind,
+	                        SingleRowInitGlobal);
+	replay_to.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	evolve_set.AddFunction(replay_to);
 	loader.RegisterFunction(evolve_set);
 
 	TableFunctionSet rollback_set("duck_schema_rollback");
