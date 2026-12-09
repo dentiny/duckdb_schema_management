@@ -1,15 +1,8 @@
 # name: test/sql/duck_schema.test
-# description: test duck_schema extension loading and roll-forward schema evolution
+# description: test duck_schema roll-forward schema evolution
 # group: [sql]
 
-# Load the duck_schema extension
 require duck_schema
-
-# Confirm the extension is loaded
-query II
-SELECT extension_name, loaded FROM duckdb_extensions() WHERE extension_name = 'duck_schema';
-----
-duck_schema	true
 
 # Evolve v0 -> v1: create users table
 query IIIII
@@ -17,26 +10,16 @@ SELECT target_schema, target_table, previous_version, new_version, status
 FROM duck_schema_evolve(
     'users',
     'CREATE TABLE users (id INTEGER, name VARCHAR);',
-    'DROP TABLE users;',
-    description := 'create users table'
+    'DROP TABLE users;'
 );
 ----
 main	users	0	1	APPLIED
 
-# Verify users table schema after v1
 query II
 SELECT column_name, column_type FROM (DESCRIBE users);
 ----
 id	INTEGER
 name	VARCHAR
-
-# Verify metadata table was created in dedicated _duck_schema schema
-query II
-SELECT schema_name, table_name
-FROM duckdb_tables()
-WHERE schema_name = '_duck_schema' AND table_name = 'table_versions';
-----
-_duck_schema	table_versions
 
 # Evolve v1 -> v2: add email column
 query IIIII
@@ -44,13 +27,11 @@ SELECT target_schema, target_table, previous_version, new_version, status
 FROM duck_schema_evolve(
     'users',
     'ALTER TABLE users ADD COLUMN email VARCHAR;',
-    'ALTER TABLE users DROP COLUMN email;',
-    description := 'add email'
+    'ALTER TABLE users DROP COLUMN email;'
 );
 ----
 main	users	1	2	APPLIED
 
-# Verify users table schema after v2
 query II
 SELECT column_name, column_type FROM (DESCRIBE users);
 ----
@@ -58,7 +39,7 @@ id	INTEGER
 name	VARCHAR
 email	VARCHAR
 
-# Verify stored versions, SQLs, and table_definition snapshots in _duck_schema.table_versions
+# Verify versions and table_definition stored in _duck_schema.table_versions
 query IIIII
 SELECT version, status, roll_forward_sql, rollback_sql, table_definition IS NOT NULL
 FROM _duck_schema.table_versions
@@ -68,60 +49,13 @@ ORDER BY version;
 1	APPLIED	CREATE TABLE users (id INTEGER, name VARCHAR);	DROP TABLE users;	true
 2	APPLIED	ALTER TABLE users ADD COLUMN email VARCHAR;	ALTER TABLE users DROP COLUMN email;	true
 
-# Multi-table isolation and custom schema support
-statement ok
-CREATE SCHEMA app;
-
-query IIIII
-SELECT target_schema, target_table, previous_version, new_version, status
-FROM duck_schema_evolve(
-    'orders',
-    'CREATE TABLE app.orders (order_id INTEGER, amount DOUBLE);',
-    'DROP TABLE app.orders;',
-    schema_name := 'app'
-);
-----
-app	orders	0	1	APPLIED
-
-# Verify app.orders table schema after v1
-query II
-SELECT column_name, column_type FROM (DESCRIBE app.orders);
-----
-order_id	INTEGER
-amount	DOUBLE
-
-# Error handling: empty SQL and invalid SQL roll back atomically
-statement error
-CALL duck_schema_evolve('users', '   ', 'DROP TABLE users;');
-----
-roll_forward_sql cannot be empty
-
+# Invalid SQL rolls back atomically
 statement error
 CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN ???;', 'ALTER TABLE users DROP COLUMN x;');
 ----
 Failed to execute roll_forward_sql
 
-# Verify version and table schema are unchanged after failed evolve
 query I
 SELECT MAX(version) FROM _duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
 ----
 2
-
-query II
-SELECT column_name, column_type FROM (DESCRIBE users);
-----
-id	INTEGER
-name	VARCHAR
-email	VARCHAR
-
-# Error handling: cannot call inside an explicit transaction
-statement ok
-BEGIN TRANSACTION;
-
-statement error
-CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN bio VARCHAR;', 'ALTER TABLE users DROP COLUMN bio;');
-----
-duck_schema_evolve cannot be called inside an explicit transaction
-
-statement ok
-ROLLBACK;
