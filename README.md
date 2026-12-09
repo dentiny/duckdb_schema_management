@@ -26,10 +26,3 @@ The main binaries built are:
 ```sh
 GEN=ninja make test
 ```
-
-## Usage
-
-```sql
--- Initialize the dedicated _duck_schema.table_versions metadata table
-CALL duck_schema_init();
-```

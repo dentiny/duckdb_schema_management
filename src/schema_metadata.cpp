@@ -1,8 +1,6 @@
 #include "schema_metadata.hpp"
 
 #include "duckdb/common/exception.hpp"
-#include "duckdb/main/database.hpp"
-#include "duckdb/transaction/meta_transaction.hpp"
 
 namespace duckdb {
 
@@ -39,23 +37,6 @@ void EnsureMetadataInitialized(Connection &conn) {
 	                                "PRIMARY KEY (target_schema, target_table, version)"
 	                                ");";
 	ExecuteOrThrow(conn, create_table_sql);
-}
-
-void EnsureMetadataInitialized(ClientContext &context) {
-	if (!context.transaction.IsAutoCommit()) {
-		throw InvalidInputException("duck_schema_init cannot be called inside an explicit transaction");
-	}
-
-	auto &db = DatabaseInstance::GetDatabase(context);
-	Connection conn(db);
-	ExecuteOrThrow(conn, "BEGIN TRANSACTION;");
-	try {
-		EnsureMetadataInitialized(conn);
-		ExecuteOrThrow(conn, "COMMIT;");
-	} catch (...) {
-		conn.Query("ROLLBACK;");
-		throw;
-	}
 }
 
 } // namespace duckdb
