@@ -59,3 +59,70 @@ query I
 SELECT MAX(version) FROM _duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
 ----
 2
+
+# Evolve v2 -> v3: add age column
+statement ok
+CALL duck_schema_evolve(
+    'users',
+    'ALTER TABLE users ADD COLUMN age INTEGER;',
+    'ALTER TABLE users DROP COLUMN age;'
+);
+
+# Rollback 1 version (default steps = 1): v3 -> v2
+query IIIII
+SELECT target_schema, target_table, from_version, to_version, rolled_back_count
+FROM duck_schema_rollback('users');
+----
+main	users	3	2	1
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+email	VARCHAR
+
+# Rollback preserves stored SQL and marks version as ROLLED_BACK
+query IIII
+SELECT version, status, roll_forward_sql, rollback_sql
+FROM _duck_schema.table_versions
+WHERE target_schema = 'main' AND target_table = 'users' AND version = 3;
+----
+3	ROLLED_BACK	ALTER TABLE users ADD COLUMN age INTEGER;	ALTER TABLE users DROP COLUMN age;
+
+# Rollback 2 versions: v2 -> v0 (drops table)
+query IIIIII
+SELECT target_schema, target_table, from_version, to_version, rolled_back_count, table_definition
+FROM duck_schema_rollback('users', 2);
+----
+main	users	2	0	2	NULL
+
+# Evolving with new SQL after rollback deletes all rolled-back future versions
+query IIIII
+SELECT target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'users',
+    'CREATE TABLE users (id BIGINT, username VARCHAR);',
+    'DROP TABLE users;'
+);
+----
+main	users	0	1	APPLIED
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	BIGINT
+username	VARCHAR
+
+query II
+SELECT version, status
+FROM _duck_schema.table_versions
+WHERE target_schema = 'main' AND target_table = 'users';
+----
+1	APPLIED
+
+# Error case: rollback more versions than available
+statement error
+CALL duck_schema_rollback('users', 2);
+----
+Cannot rollback 2 version(s)

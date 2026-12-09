@@ -35,9 +35,23 @@ struct EvolveResult {
 	Value table_definition;
 };
 
+struct RollbackRequest {
+	TableIdentifier target;
+	int64_t steps = 1;
+};
+
+struct RollbackResult {
+	TableIdentifier target;
+	int64_t from_version = 0;
+	int64_t to_version = 0;
+	int64_t rolled_back_count = 0;
+	Value table_definition;
+};
+
 class SchemaManager {
 public:
 	static EvolveResult EvolveForwardOne(ClientContext &context, const EvolveRequest &request);
+	static RollbackResult RollbackN(ClientContext &context, const RollbackRequest &request);
 };
 
 } // namespace duckdb
