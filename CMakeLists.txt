@@ -13,7 +13,17 @@ set(CMAKE_CXX_STANDARD
     CACHE STRING "C++ standard to enforce")
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include_directories(src/include)
+# Embed sql/extension_schema.sql into a generated header at configure time
+set(EXTENSION_SCHEMA_SQL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/sql/extension_schema.sql")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EXTENSION_SCHEMA_SQL_FILE}")
+file(READ "${EXTENSION_SCHEMA_SQL_FILE}" EXTENSION_SCHEMA_SQL_CONTENT)
+set(GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/extension_schema_sql.hpp.in"
+  "${GENERATED_INCLUDE_DIR}/extension_schema_sql.hpp"
+  @ONLY)
+
+include_directories(src/include "${GENERATED_INCLUDE_DIR}")
 
 set(EXTENSION_SOURCES src/duck_schema_extension.cpp src/schema_metadata.cpp)
 
