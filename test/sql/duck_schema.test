@@ -1,12 +1,61 @@
 # name: test/sql/duck_schema.test
-# description: test duck_schema extension loading
+# description: test duck_schema roll-forward schema evolution
 # group: [sql]
 
-# Load the duck_schema extension
 require duck_schema
 
-# Confirm the extension is loaded
-query II
-SELECT extension_name, loaded FROM duckdb_extensions() WHERE extension_name = 'duck_schema';
+# Evolve v0 -> v1: create users table
+query IIIII
+SELECT target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'users',
+    'CREATE TABLE users (id INTEGER, name VARCHAR);',
+    'DROP TABLE users;'
+);
 ----
-duck_schema	true
+main	users	0	1	APPLIED
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+
+# Evolve v1 -> v2: add email column
+query IIIII
+SELECT target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'users',
+    'ALTER TABLE users ADD COLUMN email VARCHAR;',
+    'ALTER TABLE users DROP COLUMN email;'
+);
+----
+main	users	1	2	APPLIED
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+email	VARCHAR
+
+# Verify versions and table_definition stored in _duck_schema.table_versions
+query IIIII
+SELECT version, status, roll_forward_sql, rollback_sql, table_definition IS NOT NULL
+FROM _duck_schema.table_versions
+WHERE target_schema = 'main' AND target_table = 'users'
+ORDER BY version;
+----
+1	APPLIED	CREATE TABLE users (id INTEGER, name VARCHAR);	DROP TABLE users;	true
+2	APPLIED	ALTER TABLE users ADD COLUMN email VARCHAR;	ALTER TABLE users DROP COLUMN email;	true
+
+# Invalid SQL rolls back atomically
+statement error
+CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN ???;', 'ALTER TABLE users DROP COLUMN x;');
+----
+Failed to execute roll_forward_sql
+
+query I
+SELECT MAX(version) FROM _duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
+----
+2

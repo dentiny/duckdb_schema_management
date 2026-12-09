@@ -13,19 +13,32 @@ set(CMAKE_CXX_STANDARD
     CACHE STRING "C++ standard to enforce")
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Embed sql/extension_schema.sql into a generated header at configure time
-set(EXTENSION_SCHEMA_SQL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/sql/extension_schema.sql")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EXTENSION_SCHEMA_SQL_FILE}")
-file(READ "${EXTENSION_SCHEMA_SQL_FILE}" EXTENSION_SCHEMA_SQL_CONTENT)
+# Embed all sql/*.sql files into a generated header at configure time
+file(GLOB EMBEDDED_SQL_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sql/*.sql")
+list(SORT EMBEDDED_SQL_FILES)
+set(EMBEDDED_SQL_ENTRIES "")
+foreach(SQL_FILE ${EMBEDDED_SQL_FILES})
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SQL_FILE}")
+  get_filename_component(SQL_NAME "${SQL_FILE}" NAME_WE)
+  string(TOUPPER "${SQL_NAME}" SQL_CONST_NAME)
+  file(READ "${SQL_FILE}" SQL_CONTENT)
+  string(APPEND EMBEDDED_SQL_ENTRIES
+         "constexpr const char *${SQL_CONST_NAME} = R\"DUCK_SCHEMA_SQL(\n${SQL_CONTENT})DUCK_SCHEMA_SQL\";\n\n")
+endforeach()
+
 set(GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 configure_file(
-  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/extension_schema_sql.hpp.in"
-  "${GENERATED_INCLUDE_DIR}/extension_schema_sql.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embedded_sql.hpp.in"
+  "${GENERATED_INCLUDE_DIR}/embedded_sql.hpp"
   @ONLY)
 
 include_directories(src/include "${GENERATED_INCLUDE_DIR}")
 
-set(EXTENSION_SOURCES src/duck_schema_extension.cpp src/schema_metadata.cpp)
+set(EXTENSION_SOURCES
+    src/duck_schema_extension.cpp
+    src/schema_metadata.cpp
+    src/schema_manager.cpp
+    src/schema_functions.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})

@@ -1,0 +1,43 @@
+#pragma once
+
+#include "duckdb/common/types/value.hpp"
+#include "duckdb/main/client_context.hpp"
+
+#include <string_view>
+
+namespace duckdb {
+
+constexpr std::string_view STATUS_APPLIED = "APPLIED";
+
+struct TableIdentifier {
+	string schema;
+	string table;
+
+	bool operator==(const TableIdentifier &other) const {
+		return schema == other.schema && table == other.table;
+	}
+};
+
+struct EvolveRequest {
+	TableIdentifier target;
+	string roll_forward_sql;
+	string rollback_sql;
+	Value roll_forward_source = Value(LogicalType::VARCHAR);
+	Value rollback_source = Value(LogicalType::VARCHAR);
+	Value description = Value(LogicalType::VARCHAR);
+};
+
+struct EvolveResult {
+	TableIdentifier target;
+	int64_t previous_version = 0;
+	int64_t new_version = 0;
+	std::string_view status;
+	Value table_definition;
+};
+
+class SchemaManager {
+public:
+	static EvolveResult EvolveForwardOne(ClientContext &context, const EvolveRequest &request);
+};
+
+} // namespace duckdb

@@ -1,6 +1,7 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "duck_schema_extension.hpp"
+#include "schema_functions.hpp"
 
 #include "duckdb.hpp"
 
@@ -8,6 +9,7 @@ namespace duckdb {
 
 static void LoadInternal(ExtensionLoader &loader) {
 	loader.SetDescription("Schema evolution management for DuckDB");
+	RegisterSchemaFunctions(loader);
 }
 
 void DuckSchemaExtension::Load(ExtensionLoader &loader) {
