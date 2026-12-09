@@ -130,84 +130,6 @@ void EvolveExecute(ClientContext &context, TableFunctionInput &data, DataChunk &
 }
 
 //===--------------------------------------------------------------------===//
-// duck_schema_rollback
-//===--------------------------------------------------------------------===//
-
-struct RollbackBindData : public TableFunctionData {
-	string target_schema;
-	string target_table;
-	int64_t steps = 1;
-
-	unique_ptr<FunctionData> Copy() const override {
-		auto copy = make_uniq<RollbackBindData>();
-		copy->target_schema = target_schema;
-		copy->target_table = target_table;
-		copy->steps = steps;
-		return std::move(copy);
-	}
-
-	bool Equals(const FunctionData &other_p) const override {
-		const auto &other = other_p.Cast<RollbackBindData>();
-		return target_schema == other.target_schema && target_table == other.target_table && steps == other.steps;
-	}
-};
-
-unique_ptr<FunctionData> RollbackBind(ClientContext &context, TableFunctionBindInput &input,
-                                      vector<LogicalType> &return_types, vector<Identifier> &names) {
-	auto bind_data = make_uniq<RollbackBindData>();
-	bind_data->target_table = ExtractRequiredString(input.inputs[0], "table_name");
-	if (input.inputs.size() >= 2) {
-		if (input.inputs[1].IsNull()) {
-			throw InvalidInputException("steps cannot be NULL");
-		}
-		bind_data->steps = input.inputs[1].GetValue<int64_t>();
-	} else {
-		bind_data->steps = 1;
-	}
-	bind_data->target_schema = ExtractSchemaNamedParam(input.named_parameters);
-
-	names.emplace_back("target_schema");
-	return_types.emplace_back(LogicalType::VARCHAR);
-
-	names.emplace_back("target_table");
-	return_types.emplace_back(LogicalType::VARCHAR);
-
-	names.emplace_back("from_version");
-	return_types.emplace_back(LogicalType::BIGINT);
-
-	names.emplace_back("to_version");
-	return_types.emplace_back(LogicalType::BIGINT);
-
-	names.emplace_back("rolled_back_count");
-	return_types.emplace_back(LogicalType::BIGINT);
-
-	names.emplace_back("table_definition");
-	return_types.emplace_back(LogicalType::VARCHAR);
-
-	return std::move(bind_data);
-}
-
-void RollbackExecute(ClientContext &context, TableFunctionInput &data, DataChunk &output) {
-	auto &state = data.global_state->Cast<SingleRowState>();
-	if (state.done) {
-		output.SetCardinality(0);
-		return;
-	}
-
-	const auto &bind_data = data.bind_data->Cast<RollbackBindData>();
-	auto res = SchemaManager::RollbackN(context, bind_data.target_schema, bind_data.target_table, bind_data.steps);
-
-	output.SetValue(0, 0, Value(res.target_schema));
-	output.SetValue(1, 0, Value(res.target_table));
-	output.SetValue(2, 0, Value::BIGINT(res.from_version));
-	output.SetValue(3, 0, Value::BIGINT(res.to_version));
-	output.SetValue(4, 0, Value::BIGINT(res.rolled_back_count));
-	output.SetValue(5, 0, res.table_definition);
-	output.SetCardinality(1);
-	state.done = true;
-}
-
-//===--------------------------------------------------------------------===//
 // duck_schema_versions
 //===--------------------------------------------------------------------===//
 
@@ -379,18 +301,6 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
 	evolve_set.AddFunction(evolve_inline);
 	loader.RegisterFunction(evolve_set);
-
-	// duck_schema_rollback(table_name [, steps := 1] [, schema_name := 'main'])
-	TableFunctionSet rollback_set("duck_schema_rollback");
-	TableFunction rollback_one({LogicalType::VARCHAR}, RollbackExecute, RollbackBind, SingleRowInitGlobal);
-	rollback_one.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_TARGET_SCHEMA));
-	rollback_set.AddFunction(rollback_one);
-
-	TableFunction rollback_n({LogicalType::VARCHAR, LogicalType::BIGINT}, RollbackExecute, RollbackBind,
-	                         SingleRowInitGlobal);
-	rollback_n.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_TARGET_SCHEMA));
-	rollback_set.AddFunction(rollback_n);
-	loader.RegisterFunction(rollback_set);
 
 	// duck_schema_versions([table_name [, schema_name := 'main']])
 	TableFunctionSet versions_set("duck_schema_versions");

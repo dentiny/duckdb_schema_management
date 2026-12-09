@@ -1,5 +1,5 @@
 # name: test/sql/duck_schema.test
-# description: test duck_schema extension loading and core schema evolution
+# description: test duck_schema extension loading and roll-forward schema evolution
 # group: [sql]
 
 # Load the duck_schema extension
@@ -90,67 +90,6 @@ FROM duck_schema_current('users');
 ----
 main	users	3	true
 
-# Rollback 1 version (default steps = 1): v3 -> v2
-query IIIII
-SELECT target_schema, target_table, from_version, to_version, rolled_back_count
-FROM duck_schema_rollback('users');
-----
-main	users	3	2	1
-
-# Verify age column was dropped while email remains
-query I
-SELECT column_name FROM (DESCRIBE users);
-----
-id
-name
-email
-
-# Verify v3 SQL is still preserved in _duck_schema.table_versions with status = ROLLED_BACK
-query IIII
-SELECT version, status, roll_forward_sql, rollback_sql
-FROM duck_schema_versions('users')
-WHERE version = 3;
-----
-3	ROLLED_BACK	ALTER TABLE users ADD COLUMN age INTEGER;	ALTER TABLE users DROP COLUMN age;
-
-# Rollback 2 versions: v2 -> v0 (drops table)
-query IIIIII
-SELECT target_schema, target_table, from_version, to_version, rolled_back_count, table_definition
-FROM duck_schema_rollback('users', 2);
-----
-main	users	2	0	2	NULL
-
-# Verify all 3 versions remain stored as ROLLED_BACK
-query II
-SELECT version, status FROM duck_schema_versions('users');
-----
-1	ROLLED_BACK
-2	ROLLED_BACK
-3	ROLLED_BACK
-
-# Verify duck_schema_current has no active version for users
-query I
-SELECT COUNT(*) FROM duck_schema_current('users');
-----
-0
-
-# Evolve again with new SQL after rollback: truncates all previously rolled-back future versions (> 0)
-query IIIII
-SELECT target_schema, target_table, previous_version, new_version, status
-FROM duck_schema_evolve(
-    'users',
-    'CREATE TABLE users (id BIGINT, username VARCHAR);',
-    'DROP TABLE users;'
-);
-----
-main	users	0	1	APPLIED
-
-# Only the new v1 should exist now; old v1/v2/v3 were deleted
-query III
-SELECT version, status, roll_forward_sql FROM duck_schema_versions('users');
-----
-1	APPLIED	CREATE TABLE users (id BIGINT, username VARCHAR);
-
 # Multi-table isolation and custom schema support
 statement ok
 CREATE SCHEMA app;
@@ -170,7 +109,18 @@ query III
 SELECT target_schema, target_table, current_version FROM duck_schema_current();
 ----
 app	orders	1
-main	users	1
+main	users	3
+
+# Error handling: empty SQL rejected
+statement error
+CALL duck_schema_evolve('users', '   ', 'DROP TABLE users;');
+----
+roll_forward_sql cannot be empty
+
+statement error
+CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN x INTEGER;', '');
+----
+rollback_sql cannot be empty
 
 # Error handling: invalid roll_forward_sql rolls back atomically
 statement error
@@ -178,55 +128,20 @@ CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN ???;', 'ALTER TAB
 ----
 Failed to execute roll_forward_sql
 
-# Version remains 1 after failed evolve
+# Version remains 3 after failed evolve
 query I
 SELECT current_version FROM duck_schema_current('users');
 ----
-1
-
-# Error handling: invalid steps
-statement error
-CALL duck_schema_rollback('users', 0);
-----
-steps must be greater than 0
-
-statement error
-CALL duck_schema_rollback('users', 5);
-----
-Cannot rollback 5 version(s)
-
-# Error handling: invalid rollback_sql rolls back atomically
-statement ok
-CALL duck_schema_evolve(
-    'users',
-    'ALTER TABLE users ADD COLUMN bio VARCHAR;',
-    'INVALID ROLLBACK SQL;'
-);
-
-statement error
-CALL duck_schema_rollback('users', 1);
-----
-Failed to execute rollback_sql
-
-# Still at version 2 and bio column still exists because rollback was atomic
-query I
-SELECT current_version FROM duck_schema_current('users');
-----
-2
-
-query I
-SELECT COUNT(*) FROM (DESCRIBE users) WHERE column_name = 'bio';
-----
-1
+3
 
 # Error handling: cannot call inside an explicit transaction
 statement ok
 BEGIN TRANSACTION;
 
 statement error
-CALL duck_schema_rollback('users', 1);
+CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN bio VARCHAR;', 'ALTER TABLE users DROP COLUMN bio;');
 ----
-duck_schema_rollback cannot be called inside an explicit transaction
+duck_schema_evolve cannot be called inside an explicit transaction
 
 statement ok
 ROLLBACK;

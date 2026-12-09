@@ -14,15 +14,6 @@ struct EvolveResult {
 	Value table_definition;
 };
 
-struct RollbackResult {
-	string target_schema;
-	string target_table;
-	int64_t from_version = 0;
-	int64_t to_version = 0;
-	int64_t rolled_back_count = 0;
-	Value table_definition;
-};
-
 struct VersionRecord {
 	string target_schema;
 	string target_table;
@@ -52,9 +43,6 @@ public:
 	                                     const string &target_table, const string &roll_forward_sql,
 	                                     const string &rollback_sql, const Value &roll_forward_source,
 	                                     const Value &rollback_source, const Value &description);
-
-	static RollbackResult RollbackN(ClientContext &context, const string &target_schema, const string &target_table,
-	                                int64_t steps);
 
 	static vector<VersionRecord> ListVersions(ClientContext &context, const string &target_schema,
 	                                          const string &target_table, bool filter_by_table);
