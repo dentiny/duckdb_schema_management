@@ -5,9 +5,17 @@
 
 namespace duckdb {
 
+struct TableIdentifier {
+	string schema;
+	string table;
+
+	bool operator==(const TableIdentifier &other) const {
+		return schema == other.schema && table == other.table;
+	}
+};
+
 struct EvolveRequest {
-	string target_schema;
-	string target_table;
+	TableIdentifier target;
 	string roll_forward_sql;
 	string rollback_sql;
 	Value roll_forward_source = Value(LogicalType::VARCHAR);
@@ -16,8 +24,7 @@ struct EvolveRequest {
 };
 
 struct EvolveResult {
-	string target_schema;
-	string target_table;
+	TableIdentifier target;
 	int64_t previous_version = 0;
 	int64_t new_version = 0;
 	string status;

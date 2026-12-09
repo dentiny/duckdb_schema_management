@@ -17,9 +17,12 @@ string TrimCopy(const string &input) {
 	return copy;
 }
 
-void ValidateIdentifier(const string &value, const char *field_name) {
-	if (TrimCopy(value).empty()) {
-		throw InvalidInputException("%s cannot be empty", field_name);
+void ValidateTableIdentifier(const TableIdentifier &target) {
+	if (TrimCopy(target.schema).empty()) {
+		throw InvalidInputException("schema_name cannot be empty");
+	}
+	if (TrimCopy(target.table).empty()) {
+		throw InvalidInputException("table_name cannot be empty");
 	}
 }
 
@@ -44,8 +47,8 @@ unique_ptr<QueryResult> ExecutePreparedOrThrow(Connection &conn, const string &s
 	return res;
 }
 
-Value FetchTableDefinition(Connection &conn, const string &target_schema, const string &target_table) {
-	vector<Value> params = {Value(target_schema), Value(target_table)};
+Value FetchTableDefinition(Connection &conn, const TableIdentifier &target) {
+	vector<Value> params = {Value(target.schema), Value(target.table)};
 	auto res = ExecutePreparedOrThrow(
 	    conn, "SELECT sql FROM duckdb_tables() WHERE schema_name = $1 AND table_name = $2 LIMIT 1;", params,
 	    "Failed to query table definition");
@@ -57,11 +60,11 @@ Value FetchTableDefinition(Connection &conn, const string &target_schema, const 
 	return Value(LogicalType::VARCHAR);
 }
 
-int64_t GetCurrentAppliedVersion(Connection &conn, const string &target_schema, const string &target_table) {
+int64_t GetCurrentAppliedVersion(Connection &conn, const TableIdentifier &target) {
 	const string sql = string("SELECT COALESCE(MAX(version), 0) FROM ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 	                   DUCK_SCHEMA_VERSIONS_TABLE +
 	                   " WHERE target_schema = $1 AND target_table = $2 AND status = 'APPLIED';";
-	vector<Value> params = {Value(target_schema), Value(target_table)};
+	vector<Value> params = {Value(target.schema), Value(target.table)};
 	auto res = ExecutePreparedOrThrow(conn, sql, params, "Failed to query current schema version");
 	while (auto chunk = res->Fetch()) {
 		if (chunk->size() > 0) {
@@ -77,8 +80,7 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	if (!context.transaction.IsAutoCommit()) {
 		throw InvalidInputException("duck_schema_evolve cannot be called inside an explicit transaction");
 	}
-	ValidateIdentifier(request.target_schema, "schema_name");
-	ValidateIdentifier(request.target_table, "table_name");
+	ValidateTableIdentifier(request.target);
 	if (TrimCopy(request.roll_forward_sql).empty()) {
 		throw InvalidInputException("roll_forward_sql cannot be empty");
 	}
@@ -93,21 +95,21 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	try {
 		EnsureMetadataInitialized(conn);
 
-		const int64_t current_version = GetCurrentAppliedVersion(conn, request.target_schema, request.target_table);
+		const int64_t current_version = GetCurrentAppliedVersion(conn, request.target);
 		const int64_t next_version = current_version + 1;
 
 		// Providing new SQL after a rollback truncates any previously rolled-back future versions.
 		const string delete_future_sql = string("DELETE FROM ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 		                                 DUCK_SCHEMA_VERSIONS_TABLE +
 		                                 " WHERE target_schema = $1 AND target_table = $2 AND version > $3;";
-		vector<Value> delete_params = {Value(request.target_schema), Value(request.target_table),
+		vector<Value> delete_params = {Value(request.target.schema), Value(request.target.table),
 		                               Value::BIGINT(current_version)};
 		ExecutePreparedOrThrow(conn, delete_future_sql, delete_params, "Failed to truncate rolled-back versions");
 
 		ExecuteSQLOrThrow(conn, request.roll_forward_sql,
 		                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", next_version));
 
-		Value table_def = FetchTableDefinition(conn, request.target_schema, request.target_table);
+		Value table_def = FetchTableDefinition(conn, request.target);
 
 		const string insert_sql = string("INSERT INTO ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 		                          DUCK_SCHEMA_VERSIONS_TABLE +
@@ -115,7 +117,7 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		                          "roll_forward_source, rollback_source, table_definition, status, description, "
 		                          "applied_at, rolled_back_at) "
 		                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'APPLIED', $9, CURRENT_TIMESTAMP, NULL);";
-		vector<Value> insert_params = {Value(request.target_schema), Value(request.target_table),
+		vector<Value> insert_params = {Value(request.target.schema), Value(request.target.table),
 		                               Value::BIGINT(next_version),  Value(request.roll_forward_sql),
 		                               Value(request.rollback_sql),  request.roll_forward_source,
 		                               request.rollback_source,      table_def,
@@ -125,8 +127,7 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		ExecuteSQLOrThrow(conn, "COMMIT;", "Failed to commit schema evolution");
 
 		EvolveResult result;
-		result.target_schema = request.target_schema;
-		result.target_table = request.target_table;
+		result.target = request.target;
 		result.previous_version = current_version;
 		result.new_version = next_version;
 		result.status = "APPLIED";

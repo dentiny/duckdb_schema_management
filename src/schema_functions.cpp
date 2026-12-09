@@ -51,9 +51,7 @@ struct EvolveBindData : public TableFunctionData {
 
 	bool Equals(const FunctionData &other_p) const override {
 		const auto &other = other_p.Cast<EvolveBindData>();
-		return request.target_schema == other.request.target_schema &&
-		       request.target_table == other.request.target_table &&
-		       request.roll_forward_sql == other.request.roll_forward_sql &&
+		return request.target == other.request.target && request.roll_forward_sql == other.request.roll_forward_sql &&
 		       request.rollback_sql == other.request.rollback_sql && request.description == other.request.description;
 	}
 };
@@ -65,10 +63,10 @@ struct SingleRowState : public GlobalTableFunctionState {
 unique_ptr<FunctionData> EvolveBind(ClientContext &context, TableFunctionBindInput &input,
                                     vector<LogicalType> &return_types, vector<Identifier> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
-	bind_data->request.target_table = ExtractRequiredString(input.inputs[0], "table_name");
+	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
+	                             ExtractRequiredString(input.inputs[0], "table_name")};
 	bind_data->request.roll_forward_sql = ExtractRequiredString(input.inputs[1], "roll_forward_sql");
 	bind_data->request.rollback_sql = ExtractRequiredString(input.inputs[2], "rollback_sql");
-	bind_data->request.target_schema = ExtractSchemaNamedParam(input.named_parameters);
 	bind_data->request.description = ExtractOptionalVarcharParam(input.named_parameters, "description");
 
 	names.emplace_back("target_schema");
@@ -106,8 +104,8 @@ void EvolveExecute(ClientContext &context, TableFunctionInput &data, DataChunk &
 	const auto &bind_data = data.bind_data->Cast<EvolveBindData>();
 	auto res = SchemaManager::EvolveForwardOne(context, bind_data.request);
 
-	output.SetValue(0, 0, Value(res.target_schema));
-	output.SetValue(1, 0, Value(res.target_table));
+	output.SetValue(0, 0, Value(res.target.schema));
+	output.SetValue(1, 0, Value(res.target.table));
 	output.SetValue(2, 0, Value::BIGINT(res.previous_version));
 	output.SetValue(3, 0, Value::BIGINT(res.new_version));
 	output.SetValue(4, 0, Value(res.status));
