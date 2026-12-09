@@ -123,6 +123,70 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	return result;
 }
 
+EvolveResult SchemaManager::ReplayToVersion(ClientContext &context, const ReplayRequest &request) {
+	if (!context.transaction.IsAutoCommit()) {
+		throw InvalidInputException("duck_schema_evolve cannot be called inside an explicit transaction");
+	}
+	ValidateTableIdentifier(request.target);
+
+	auto &db = DatabaseInstance::GetDatabase(context);
+	Connection conn(db);
+	conn.BeginTransaction();
+
+	EnsureMetadataInitialized(conn);
+
+	const int64_t current_version = GetCurrentAppliedVersion(conn, request.target);
+	const int64_t target_version = request.has_target_version ? request.target_version : (current_version + 1);
+	if (target_version <= current_version) {
+		throw InvalidInputException("target_version (%lld) must be greater than current version (%lld)", target_version,
+		                            current_version);
+	}
+
+	auto res = ExecutePreparedOrThrow(conn, sql::LIST_VERSIONS_IN_RANGE, "Failed to query stored schema versions",
+	                                  request.target.schema, request.target.table, Value::BIGINT(current_version),
+	                                  Value::BIGINT(target_version));
+
+	struct StoredVersion {
+		int64_t version;
+		string roll_forward_sql;
+	};
+	vector<StoredVersion> versions;
+	while (auto chunk = res->Fetch()) {
+		for (idx_t row = 0; row < chunk->size(); row++) {
+			versions.push_back(
+			    {chunk->GetValue(0, row).GetValue<int64_t>(), chunk->GetValue(1, row).GetValue<string>()});
+		}
+	}
+
+	const int64_t expected_count = target_version - current_version;
+	for (int64_t i = 0; i < expected_count; i++) {
+		const int64_t expected_version = current_version + 1 + i;
+		if (static_cast<idx_t>(i) >= versions.size() || versions[static_cast<idx_t>(i)].version != expected_version) {
+			throw InvalidInputException("Missing stored roll_forward_sql for table '%s.%s' version %lld",
+			                            request.target.schema, request.target.table, expected_version);
+		}
+	}
+
+	Value table_def(LogicalType::VARCHAR);
+	for (const auto &entry : versions) {
+		ExecuteSQLOrThrow(conn, entry.roll_forward_sql,
+		                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", entry.version));
+		table_def = FetchTableDefinition(conn, request.target);
+		ExecutePreparedOrThrow(conn, sql::MARK_VERSION_APPLIED, "Failed to mark version applied", request.target.schema,
+		                       request.target.table, Value::BIGINT(entry.version), table_def);
+	}
+
+	conn.Commit();
+
+	EvolveResult result;
+	result.target = request.target;
+	result.previous_version = current_version;
+	result.new_version = target_version;
+	result.status = STATUS_APPLIED;
+	result.table_definition = std::move(table_def);
+	return result;
+}
+
 RollbackResult SchemaManager::RollbackN(ClientContext &context, const RollbackRequest &request) {
 	if (!context.transaction.IsAutoCommit()) {
 		throw InvalidInputException("duck_schema_rollback cannot be called inside an explicit transaction");
