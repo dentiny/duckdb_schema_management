@@ -92,7 +92,7 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 
 	auto &db = DatabaseInstance::GetDatabase(context);
 	Connection conn(db);
-	ExecuteSQLOrThrow(conn, "BEGIN TRANSACTION;", "Failed to begin transaction");
+	conn.BeginTransaction();
 
 	try {
 		EnsureMetadataInitialized(conn);
@@ -114,7 +114,7 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		                       request.roll_forward_sql, request.rollback_sql, request.roll_forward_source,
 		                       request.rollback_source, table_def, request.description);
 
-		ExecuteSQLOrThrow(conn, "COMMIT;", "Failed to commit schema evolution");
+		conn.Commit();
 
 		EvolveResult result;
 		result.target = request.target;
@@ -124,7 +124,12 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		result.table_definition = std::move(table_def);
 		return result;
 	} catch (...) {
-		conn.Query("ROLLBACK;");
+		if (!conn.IsAutoCommit()) {
+			try {
+				conn.Rollback();
+			} catch (...) {
+			}
+		}
 		throw;
 	}
 }
