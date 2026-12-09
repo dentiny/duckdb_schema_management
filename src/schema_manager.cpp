@@ -8,23 +8,23 @@
 #include "embedded_sql.hpp"
 #include "schema_metadata.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <utility>
 
 namespace duckdb {
 
 namespace {
 
-string TrimCopy(const string &input) {
-	string copy = input;
-	StringUtil::Trim(copy);
-	return copy;
+bool IsBlank(const string &input) {
+	return std::all_of(input.begin(), input.end(), [](unsigned char c) { return std::isspace(c) != 0; });
 }
 
 void ValidateTableIdentifier(const TableIdentifier &target) {
-	if (TrimCopy(target.schema).empty()) {
+	if (IsBlank(target.schema)) {
 		throw InvalidInputException("schema_name cannot be empty");
 	}
-	if (TrimCopy(target.table).empty()) {
+	if (IsBlank(target.table)) {
 		throw InvalidInputException("table_name cannot be empty");
 	}
 }
@@ -83,10 +83,10 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		throw InvalidInputException("duck_schema_evolve cannot be called inside an explicit transaction");
 	}
 	ValidateTableIdentifier(request.target);
-	if (TrimCopy(request.roll_forward_sql).empty()) {
+	if (IsBlank(request.roll_forward_sql)) {
 		throw InvalidInputException("roll_forward_sql cannot be empty");
 	}
-	if (TrimCopy(request.rollback_sql).empty()) {
+	if (IsBlank(request.rollback_sql)) {
 		throw InvalidInputException("rollback_sql cannot be empty");
 	}
 
@@ -100,7 +100,6 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		const int64_t current_version = GetCurrentAppliedVersion(conn, request.target);
 		const int64_t next_version = current_version + 1;
 
-		// Providing new SQL after a rollback truncates any previously rolled-back future versions.
 		ExecutePreparedOrThrow(conn, sql::DELETE_FUTURE_VERSIONS, "Failed to truncate rolled-back versions",
 		                       request.target.schema, request.target.table, Value::BIGINT(current_version));
 

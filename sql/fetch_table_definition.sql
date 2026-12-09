@@ -1,4 +1,4 @@
 SELECT sql
 FROM duckdb_tables()
-WHERE schema_name = $1 AND table_name = $2
+WHERE lower(schema_name) = lower($1) AND lower(table_name) = lower($2)
 LIMIT 1;

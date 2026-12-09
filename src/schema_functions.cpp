@@ -1,7 +1,7 @@
 #include "schema_functions.hpp"
 
+#include "duckdb/common/constants.hpp"
 #include "duckdb/common/exception.hpp"
-#include "duckdb/common/string_util.hpp"
 #include "duckdb/function/function_set.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "schema_manager.hpp"
@@ -9,8 +9,6 @@
 namespace duckdb {
 
 namespace {
-
-constexpr const char *DEFAULT_TARGET_SCHEMA = "main";
 
 string ExtractRequiredString(const Value &val, const char *param_name) {
 	if (val.IsNull()) {
@@ -20,40 +18,20 @@ string ExtractRequiredString(const Value &val, const char *param_name) {
 }
 
 string ExtractSchemaNamedParam(const named_argument_map_t &named_parameters) {
-	for (const auto &kv : named_parameters) {
-		if (StringUtil::Lower(kv.first) == "schema_name") {
-			if (kv.second.IsNull()) {
-				throw InvalidInputException("schema_name cannot be NULL");
-			}
-			return kv.second.GetValue<string>();
-		}
+	auto it = named_parameters.find("schema_name");
+	if (it == named_parameters.end()) {
+		return DEFAULT_SCHEMA;
 	}
-	return DEFAULT_TARGET_SCHEMA;
+	return ExtractRequiredString(it->second, "schema_name");
 }
 
 Value ExtractOptionalVarcharParam(const named_argument_map_t &named_parameters, const char *param_name) {
-	for (const auto &kv : named_parameters) {
-		if (StringUtil::Lower(kv.first) == param_name) {
-			return kv.second;
-		}
-	}
-	return Value(LogicalType::VARCHAR);
+	auto it = named_parameters.find(param_name);
+	return it != named_parameters.end() ? it->second : Value(LogicalType::VARCHAR);
 }
 
 struct EvolveBindData : public TableFunctionData {
 	EvolveRequest request;
-
-	unique_ptr<FunctionData> Copy() const override {
-		auto copy = make_uniq<EvolveBindData>();
-		copy->request = request;
-		return std::move(copy);
-	}
-
-	bool Equals(const FunctionData &other_p) const override {
-		const auto &other = other_p.Cast<EvolveBindData>();
-		return request.target == other.request.target && request.roll_forward_sql == other.request.roll_forward_sql &&
-		       request.rollback_sql == other.request.rollback_sql && request.description == other.request.description;
-	}
 };
 
 struct SingleRowState : public GlobalTableFunctionState {
@@ -121,7 +99,7 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	TableFunction evolve_inline({LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, EvolveExecute,
 	                            EvolveBind, SingleRowInitGlobal);
 	evolve_inline.GetSignature()
-	    .AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_TARGET_SCHEMA))
+	    .AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA))
 	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
 	evolve_set.AddFunction(evolve_inline);
 	loader.RegisterFunction(evolve_set);
