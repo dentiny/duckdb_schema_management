@@ -1,0 +1,65 @@
+# name: test/sql/duck_schema.test
+# description: test duck_schema extension loading and metadata initialization
+# group: [sql]
+
+# Before loading the extension, duck_schema_init does not exist
+statement error
+CALL duck_schema_init();
+----
+Catalog Error: Table Function with name duck_schema_init does not exist!
+
+# Load the duck_schema extension
+require duck_schema
+
+# Initialize metadata schema and table
+query III
+CALL duck_schema_init();
+----
+_duck_schema	table_versions	INITIALIZED
+
+# Calling duck_schema_init again is idempotent
+query III
+CALL duck_schema_init();
+----
+_duck_schema	table_versions	INITIALIZED
+
+# Verify dedicated metadata schema exists
+query I
+SELECT schema_name FROM duckdb_schemas() WHERE schema_name = '_duck_schema';
+----
+_duck_schema
+
+# Verify metadata table exists in dedicated schema
+query II
+SELECT schema_name, table_name FROM duckdb_tables() WHERE schema_name = '_duck_schema' AND table_name = 'table_versions';
+----
+_duck_schema	table_versions
+
+# Verify metadata table columns and types
+query II
+SELECT column_name, column_type FROM (DESCRIBE _duck_schema.table_versions);
+----
+target_schema	VARCHAR
+target_table	VARCHAR
+version	BIGINT
+roll_forward_sql	VARCHAR
+rollback_sql	VARCHAR
+roll_forward_source	VARCHAR
+rollback_source	VARCHAR
+table_definition	VARCHAR
+status	VARCHAR
+description	VARCHAR
+applied_at	TIMESTAMP
+rolled_back_at	TIMESTAMP
+
+# Verify calling duck_schema_init inside an explicit transaction fails cleanly
+statement ok
+BEGIN TRANSACTION;
+
+statement error
+CALL duck_schema_init();
+----
+duck_schema_init cannot be called inside an explicit transaction
+
+statement ok
+ROLLBACK;
