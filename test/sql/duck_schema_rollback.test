@@ -48,12 +48,24 @@ WHERE target_schema = 'main' AND target_table = 'users' AND version = 3;
 ----
 3	ROLLED_BACK	ALTER TABLE users ADD COLUMN age INTEGER;	ALTER TABLE users DROP COLUMN age;
 
+query IIII
+SELECT target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version('users');
+----
+main	users	2	3
+
 # Rollback 2 versions: v2 -> v0 (drops table)
 query IIIIII
 SELECT target_schema, target_table, from_version, to_version, rolled_back_count, table_definition
 FROM duck_schema_rollback('users', 2);
 ----
 main	users	2	0	2	NULL
+
+query IIIII
+SELECT target_schema, target_table, current_version, latest_stored_version, table_definition
+FROM duck_schema_version('users');
+----
+main	users	0	3	NULL
 
 # Evolving with new SQL after rollback deletes all rolled-back future versions
 query IIIII

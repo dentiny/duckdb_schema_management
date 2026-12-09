@@ -250,4 +250,57 @@ RollbackResult SchemaManager::RollbackN(ClientContext &context, const RollbackRe
 	return result;
 }
 
+TableVersionInfo SchemaManager::GetTableVersion(ClientContext &context, const TableIdentifier &target) {
+	ValidateTableIdentifier(target);
+
+	TableVersionInfo info;
+	info.target = target;
+
+	auto &db = DatabaseInstance::GetDatabase(context);
+	Connection conn(db);
+	EnsureMetadataInitialized(conn);
+
+	auto res = ExecutePreparedOrThrow(conn, sql::GET_TABLE_VERSION_INFO, "Failed to query table version info",
+	                                  target.schema, target.table);
+	while (auto chunk = res->Fetch()) {
+		if (chunk->size() > 0) {
+			info.current_version = chunk->GetValue(0, 0).GetValue<int64_t>();
+			info.latest_stored_version = chunk->GetValue(1, 0).GetValue<int64_t>();
+			info.table_definition = chunk->GetValue(2, 0);
+			info.description = chunk->GetValue(3, 0);
+			info.applied_at = chunk->GetValue(4, 0);
+			break;
+		}
+	}
+	return info;
+}
+
+vector<TableVersionInfo> SchemaManager::ListTableVersions(ClientContext &context, const Value &schema_filter) {
+	if (!schema_filter.IsNull() && IsBlank(schema_filter.GetValue<string>())) {
+		throw InvalidInputException("schema_name cannot be empty");
+	}
+
+	vector<TableVersionInfo> results;
+	auto &db = DatabaseInstance::GetDatabase(context);
+	Connection conn(db);
+	EnsureMetadataInitialized(conn);
+
+	auto res =
+	    ExecutePreparedOrThrow(conn, sql::LIST_ALL_TABLE_VERSIONS, "Failed to list table versions", schema_filter);
+	while (auto chunk = res->Fetch()) {
+		for (idx_t row = 0; row < chunk->size(); row++) {
+			TableVersionInfo info;
+			info.target.schema = chunk->GetValue(0, row).GetValue<string>();
+			info.target.table = chunk->GetValue(1, row).GetValue<string>();
+			info.current_version = chunk->GetValue(2, row).GetValue<int64_t>();
+			info.latest_stored_version = chunk->GetValue(3, row).GetValue<int64_t>();
+			info.table_definition = chunk->GetValue(4, row);
+			info.description = chunk->GetValue(5, row);
+			info.applied_at = chunk->GetValue(6, row);
+			results.push_back(std::move(info));
+		}
+	}
+	return results;
+}
+
 } // namespace duckdb

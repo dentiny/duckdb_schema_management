@@ -249,6 +249,97 @@ void RollbackExecute(ClientContext &context, TableFunctionInput &data, DataChunk
 	state.done = true;
 }
 
+struct VersionBindData : public TableFunctionData {
+	bool single_table = false;
+	TableIdentifier target;
+	Value schema_filter = Value(LogicalType::VARCHAR);
+};
+
+struct VersionQueryState : public GlobalTableFunctionState {
+	bool fetched = false;
+	vector<TableVersionInfo> rows;
+	idx_t offset = 0;
+};
+
+void AddVersionOutputColumns(vector<LogicalType> &return_types, vector<Identifier> &names) {
+	names.emplace_back("target_schema");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	names.emplace_back("target_table");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	names.emplace_back("current_version");
+	return_types.emplace_back(LogicalType::BIGINT);
+
+	names.emplace_back("latest_stored_version");
+	return_types.emplace_back(LogicalType::BIGINT);
+
+	names.emplace_back("table_definition");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	names.emplace_back("description");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	names.emplace_back("applied_at");
+	return_types.emplace_back(LogicalType::TIMESTAMP);
+}
+
+unique_ptr<FunctionData> VersionSingleBind(ClientContext &context, TableFunctionBindInput &input,
+                                           vector<LogicalType> &return_types, vector<Identifier> &names) {
+	auto bind_data = make_uniq<VersionBindData>();
+	bind_data->single_table = true;
+	bind_data->target = {ExtractSchemaNamedParam(input.named_parameters),
+	                     ExtractRequiredString(input.inputs[0], "table_name")};
+	AddVersionOutputColumns(return_types, names);
+	return std::move(bind_data);
+}
+
+unique_ptr<FunctionData> VersionListBind(ClientContext &context, TableFunctionBindInput &input,
+                                         vector<LogicalType> &return_types, vector<Identifier> &names) {
+	auto bind_data = make_uniq<VersionBindData>();
+	bind_data->single_table = false;
+	bind_data->schema_filter = ExtractOptionalVarcharParam(input.named_parameters, "schema_name");
+	AddVersionOutputColumns(return_types, names);
+	return std::move(bind_data);
+}
+
+unique_ptr<GlobalTableFunctionState> VersionInitGlobal(ClientContext &context, TableFunctionInitInput &input) {
+	return make_uniq<VersionQueryState>();
+}
+
+void VersionExecute(ClientContext &context, TableFunctionInput &data, DataChunk &output) {
+	auto &state = data.global_state->Cast<VersionQueryState>();
+	const auto &bind_data = data.bind_data->Cast<VersionBindData>();
+
+	if (!state.fetched) {
+		if (bind_data.single_table) {
+			state.rows.push_back(SchemaManager::GetTableVersion(context, bind_data.target));
+		} else {
+			state.rows = SchemaManager::ListTableVersions(context, bind_data.schema_filter);
+		}
+		state.fetched = true;
+	}
+
+	if (state.offset >= state.rows.size()) {
+		output.SetCardinality(0);
+		return;
+	}
+
+	const idx_t count = MinValue<idx_t>(STANDARD_VECTOR_SIZE, state.rows.size() - state.offset);
+	for (idx_t i = 0; i < count; i++) {
+		const auto &row = state.rows[state.offset + i];
+		output.SetValue(0, i, Value(row.target.schema));
+		output.SetValue(1, i, Value(row.target.table));
+		output.SetValue(2, i, Value::BIGINT(row.current_version));
+		output.SetValue(3, i, Value::BIGINT(row.latest_stored_version));
+		output.SetValue(4, i, row.table_definition);
+		output.SetValue(5, i, row.description);
+		output.SetValue(6, i, row.applied_at);
+	}
+	state.offset += count;
+	output.SetCardinality(count);
+}
+
 } // namespace
 
 void RegisterSchemaFunctions(ExtensionLoader &loader) {
@@ -291,6 +382,16 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	rollback_n.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	rollback_set.AddFunction(rollback_n);
 	loader.RegisterFunction(rollback_set);
+
+	TableFunctionSet version_set("duck_schema_version");
+	TableFunction version_single({LogicalType::VARCHAR}, VersionExecute, VersionSingleBind, VersionInitGlobal);
+	version_single.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	version_set.AddFunction(version_single);
+
+	TableFunction version_all({}, VersionExecute, VersionListBind, VersionInitGlobal);
+	version_all.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
+	version_set.AddFunction(version_all);
+	loader.RegisterFunction(version_set);
 }
 
 } // namespace duckdb
