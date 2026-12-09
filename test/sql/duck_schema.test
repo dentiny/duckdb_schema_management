@@ -4,6 +4,13 @@
 
 require duck_schema
 
+# Before any migration, version is 0
+query IIII
+SELECT target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version('users');
+----
+main	users	0	0
+
 # Evolve v0 -> v1: create users table
 query IIIII
 SELECT target_schema, target_table, previous_version, new_version, status
@@ -59,3 +66,16 @@ query I
 SELECT MAX(version) FROM _duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
 ----
 2
+
+# Verify latest version via duck_schema_version
+query IIIII
+SELECT target_schema, target_table, current_version, latest_stored_version, table_definition IS NOT NULL
+FROM duck_schema_version('users');
+----
+main	users	2	2	true
+
+query IIII
+SELECT target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version();
+----
+main	users	2	2
