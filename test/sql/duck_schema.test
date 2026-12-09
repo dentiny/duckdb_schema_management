@@ -1,0 +1,12 @@
+# name: test/sql/duck_schema.test
+# description: test duck_schema extension loading
+# group: [sql]
+
+# Load the duck_schema extension
+require duck_schema
+
+# Confirm the extension is loaded
+query II
+SELECT extension_name, loaded FROM duckdb_extensions() WHERE extension_name = 'duck_schema';
+----
+duck_schema	true

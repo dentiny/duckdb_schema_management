@@ -1,13 +1,7 @@
 cmake_minimum_required(VERSION 3.5)
 
 # Set extension name here
-set(TARGET_NAME waddle)
-
-# DuckDB's extension distribution supports vcpkg. As such, dependencies can be
-# added in ./vcpkg.json and then used in cmake with find_package. Feel free to
-# remove or replace with other dependencies. Note that it should also be removed
-# from vcpkg.json to prevent needlessly installing it..
-find_package(OpenSSL REQUIRED)
+set(TARGET_NAME duck_schema)
 
 set(EXTENSION_NAME ${TARGET_NAME}_extension)
 set(LOADABLE_EXTENSION_NAME ${TARGET_NAME}_loadable_extension)
@@ -19,16 +13,22 @@ set(CMAKE_CXX_STANDARD
     CACHE STRING "C++ standard to enforce")
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include_directories(src/include)
+# Embed sql/extension_schema.sql into a generated header at configure time
+set(EXTENSION_SCHEMA_SQL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/sql/extension_schema.sql")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EXTENSION_SCHEMA_SQL_FILE}")
+file(READ "${EXTENSION_SCHEMA_SQL_FILE}" EXTENSION_SCHEMA_SQL_CONTENT)
+set(GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/extension_schema_sql.hpp.in"
+  "${GENERATED_INCLUDE_DIR}/extension_schema_sql.hpp"
+  @ONLY)
 
-set(EXTENSION_SOURCES src/waddle_extension.cpp)
+include_directories(src/include "${GENERATED_INCLUDE_DIR}")
+
+set(EXTENSION_SOURCES src/duck_schema_extension.cpp src/schema_metadata.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
-
-# Link OpenSSL in both the static library as the loadable extension
-target_link_libraries(${EXTENSION_NAME} OpenSSL::SSL OpenSSL::Crypto)
-target_link_libraries(${LOADABLE_EXTENSION_NAME} OpenSSL::SSL OpenSSL::Crypto)
 
 install(
   TARGETS ${EXTENSION_NAME}
