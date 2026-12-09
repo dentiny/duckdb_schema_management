@@ -23,6 +23,13 @@ FROM duck_schema_evolve(
 ----
 main	users	0	1	APPLIED
 
+# Verify users table schema after v1
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+
 # Verify metadata table was created in dedicated _duck_schema schema
 query II
 SELECT schema_name, table_name
@@ -42,6 +49,14 @@ FROM duck_schema_evolve(
 );
 ----
 main	users	1	2	APPLIED
+
+# Verify users table schema after v2
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+email	VARCHAR
 
 # Verify stored versions, SQLs, and table_definition snapshots in _duck_schema.table_versions
 query IIIII
@@ -68,6 +83,13 @@ FROM duck_schema_evolve(
 ----
 app	orders	0	1	APPLIED
 
+# Verify app.orders table schema after v1
+query II
+SELECT column_name, column_type FROM (DESCRIBE app.orders);
+----
+order_id	INTEGER
+amount	DOUBLE
+
 # Error handling: empty SQL and invalid SQL roll back atomically
 statement error
 CALL duck_schema_evolve('users', '   ', 'DROP TABLE users;');
@@ -79,10 +101,18 @@ CALL duck_schema_evolve('users', 'ALTER TABLE users ADD COLUMN ???;', 'ALTER TAB
 ----
 Failed to execute roll_forward_sql
 
+# Verify version and table schema are unchanged after failed evolve
 query I
 SELECT MAX(version) FROM _duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
 ----
 2
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+email	VARCHAR
 
 # Error handling: cannot call inside an explicit transaction
 statement ok
