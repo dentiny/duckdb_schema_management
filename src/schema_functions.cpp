@@ -100,7 +100,7 @@ void WriteEvolveResult(const EvolveResult &res, DataChunk &output) {
 	output.SetValue(1, 0, Value(res.target.table));
 	output.SetValue(2, 0, Value::BIGINT(res.previous_version));
 	output.SetValue(3, 0, Value::BIGINT(res.new_version));
-	output.SetValue(4, 0, Value(string(res.status)));
+	output.SetValue(4, 0, Value(res.status));
 	output.SetValue(5, 0, res.table_definition);
 	output.SetCardinality(1);
 }

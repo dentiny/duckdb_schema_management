@@ -3,11 +3,9 @@
 #include "duckdb/common/types/value.hpp"
 #include "duckdb/main/client_context.hpp"
 
-#include <string_view>
-
 namespace duckdb {
 
-constexpr std::string_view STATUS_APPLIED = "APPLIED";
+constexpr const char *STATUS_APPLIED = "APPLIED";
 
 struct TableIdentifier {
 	string schema;
@@ -31,7 +29,7 @@ struct EvolveResult {
 	TableIdentifier target;
 	int64_t previous_version = 0;
 	int64_t new_version = 0;
-	std::string_view status;
+	string status;
 	Value table_definition;
 };
 

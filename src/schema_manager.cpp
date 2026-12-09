@@ -44,9 +44,7 @@ unique_ptr<QueryResult> ExecutePreparedOrThrow(Connection &conn, const string &q
 	if (stmt->HasError()) {
 		throw InvalidInputException("%s: %s", error_prefix, stmt->GetError());
 	}
-	vector<Value> params;
-	params.reserve(sizeof...(Args));
-	(params.emplace_back(std::forward<Args>(args)), ...);
+	vector<Value> params {Value(std::forward<Args>(args))...};
 	auto res = stmt->Execute(params);
 	if (res->HasError()) {
 		throw InvalidInputException("%s: %s", error_prefix, res->GetError());
