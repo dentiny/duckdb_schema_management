@@ -42,8 +42,8 @@ struct RollbackRequest {
 
 struct RollbackResult {
 	TableIdentifier target;
-	int64_t from_version = 0;
-	int64_t to_version = 0;
+	int64_t from_version = 0; // inclusive
+	int64_t to_version = 0;   // exclusive
 	int64_t rolled_back_count = 0;
 	Value table_definition;
 };
