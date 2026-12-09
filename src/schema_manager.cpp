@@ -73,19 +73,16 @@ int64_t GetCurrentAppliedVersion(Connection &conn, const string &target_schema, 
 
 } // namespace
 
-EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const string &target_schema,
-                                             const string &target_table, const string &roll_forward_sql,
-                                             const string &rollback_sql, const Value &roll_forward_source,
-                                             const Value &rollback_source, const Value &description) {
+EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const EvolveRequest &request) {
 	if (!context.transaction.IsAutoCommit()) {
 		throw InvalidInputException("duck_schema_evolve cannot be called inside an explicit transaction");
 	}
-	ValidateIdentifier(target_schema, "schema_name");
-	ValidateIdentifier(target_table, "table_name");
-	if (TrimCopy(roll_forward_sql).empty()) {
+	ValidateIdentifier(request.target_schema, "schema_name");
+	ValidateIdentifier(request.target_table, "table_name");
+	if (TrimCopy(request.roll_forward_sql).empty()) {
 		throw InvalidInputException("roll_forward_sql cannot be empty");
 	}
-	if (TrimCopy(rollback_sql).empty()) {
+	if (TrimCopy(request.rollback_sql).empty()) {
 		throw InvalidInputException("rollback_sql cannot be empty");
 	}
 
@@ -96,20 +93,21 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const strin
 	try {
 		EnsureMetadataInitialized(conn);
 
-		const int64_t current_version = GetCurrentAppliedVersion(conn, target_schema, target_table);
+		const int64_t current_version = GetCurrentAppliedVersion(conn, request.target_schema, request.target_table);
 		const int64_t next_version = current_version + 1;
 
 		// Providing new SQL after a rollback truncates any previously rolled-back future versions.
 		const string delete_future_sql = string("DELETE FROM ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 		                                 DUCK_SCHEMA_VERSIONS_TABLE +
 		                                 " WHERE target_schema = $1 AND target_table = $2 AND version > $3;";
-		vector<Value> delete_params = {Value(target_schema), Value(target_table), Value::BIGINT(current_version)};
+		vector<Value> delete_params = {Value(request.target_schema), Value(request.target_table),
+		                               Value::BIGINT(current_version)};
 		ExecutePreparedOrThrow(conn, delete_future_sql, delete_params, "Failed to truncate rolled-back versions");
 
-		ExecuteSQLOrThrow(conn, roll_forward_sql,
+		ExecuteSQLOrThrow(conn, request.roll_forward_sql,
 		                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", next_version));
 
-		Value table_def = FetchTableDefinition(conn, target_schema, target_table);
+		Value table_def = FetchTableDefinition(conn, request.target_schema, request.target_table);
 
 		const string insert_sql = string("INSERT INTO ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 		                          DUCK_SCHEMA_VERSIONS_TABLE +
@@ -117,16 +115,18 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const strin
 		                          "roll_forward_source, rollback_source, table_definition, status, description, "
 		                          "applied_at, rolled_back_at) "
 		                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'APPLIED', $9, CURRENT_TIMESTAMP, NULL);";
-		vector<Value> insert_params = {Value(target_schema),    Value(target_table), Value::BIGINT(next_version),
-		                               Value(roll_forward_sql), Value(rollback_sql), roll_forward_source,
-		                               rollback_source,         table_def,           description};
+		vector<Value> insert_params = {Value(request.target_schema), Value(request.target_table),
+		                               Value::BIGINT(next_version),  Value(request.roll_forward_sql),
+		                               Value(request.rollback_sql),  request.roll_forward_source,
+		                               request.rollback_source,      table_def,
+		                               request.description};
 		ExecutePreparedOrThrow(conn, insert_sql, insert_params, "Failed to record schema version");
 
 		ExecuteSQLOrThrow(conn, "COMMIT;", "Failed to commit schema evolution");
 
 		EvolveResult result;
-		result.target_schema = target_schema;
-		result.target_table = target_table;
+		result.target_schema = request.target_schema;
+		result.target_table = request.target_table;
 		result.previous_version = current_version;
 		result.new_version = next_version;
 		result.status = "APPLIED";

@@ -5,6 +5,16 @@
 
 namespace duckdb {
 
+struct EvolveRequest {
+	string target_schema;
+	string target_table;
+	string roll_forward_sql;
+	string rollback_sql;
+	Value roll_forward_source = Value(LogicalType::VARCHAR);
+	Value rollback_source = Value(LogicalType::VARCHAR);
+	Value description = Value(LogicalType::VARCHAR);
+};
+
 struct EvolveResult {
 	string target_schema;
 	string target_table;
@@ -16,10 +26,7 @@ struct EvolveResult {
 
 class SchemaManager {
 public:
-	static EvolveResult EvolveForwardOne(ClientContext &context, const string &target_schema,
-	                                     const string &target_table, const string &roll_forward_sql,
-	                                     const string &rollback_sql, const Value &roll_forward_source,
-	                                     const Value &rollback_source, const Value &description);
+	static EvolveResult EvolveForwardOne(ClientContext &context, const EvolveRequest &request);
 };
 
 } // namespace duckdb
