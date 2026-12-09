@@ -1,0 +1,68 @@
+# name: test/sql/duck_schema_file.test
+# description: test duck_schema_evolve with SQL file inputs
+# group: [sql]
+
+require duck_schema
+
+# Evolve v0 -> v1 using positional file helper duck_schema_evolve_file
+query IIIII
+SELECT target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve_file(
+    'users',
+    'test/sql/fixtures/v1_up.sql',
+    'test/sql/fixtures/v1_down.sql'
+);
+----
+main	users	0	1	APPLIED
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+
+# Evolve v1 -> v2 mixing roll_forward_file and inline rollback_sql
+query IIIII
+SELECT target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'users',
+    roll_forward_file := 'test/sql/fixtures/v2_up.sql',
+    rollback_sql := 'ALTER TABLE users DROP COLUMN email;'
+);
+----
+main	users	1	2	APPLIED
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE users);
+----
+id	INTEGER
+name	VARCHAR
+email	VARCHAR
+
+# Verify file contents and source paths were persisted in _duck_schema.table_versions
+query III
+SELECT version, roll_forward_source, rollback_source
+FROM _duck_schema.table_versions
+WHERE target_schema = 'main' AND target_table = 'users'
+ORDER BY version;
+----
+1	test/sql/fixtures/v1_up.sql	test/sql/fixtures/v1_down.sql
+2	test/sql/fixtures/v2_up.sql	NULL
+
+# Rollback works using persisted SQL from the files
+query IIIII
+SELECT target_schema, target_table, from_version, to_version, rolled_back_count
+FROM duck_schema_rollback('users', 2);
+----
+main	users	2	0	2
+
+# Error case: conflicting inline SQL and file parameter
+statement error
+CALL duck_schema_evolve(
+    'users',
+    roll_forward_sql := 'CREATE TABLE users (id INT);',
+    roll_forward_file := 'test/sql/fixtures/v1_up.sql',
+    rollback_sql := 'DROP TABLE users;'
+);
+----
+Specify exactly one of roll_forward_sql or roll_forward_file
