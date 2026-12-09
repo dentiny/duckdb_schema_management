@@ -25,7 +25,11 @@ configure_file(
 
 include_directories(src/include "${GENERATED_INCLUDE_DIR}")
 
-set(EXTENSION_SOURCES src/duck_schema_extension.cpp src/schema_metadata.cpp)
+set(EXTENSION_SOURCES
+    src/duck_schema_extension.cpp
+    src/schema_metadata.cpp
+    src/schema_manager.cpp
+    src/schema_functions.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
