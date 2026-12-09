@@ -7,6 +7,8 @@
 #include "duckdb/transaction/meta_transaction.hpp"
 #include "schema_metadata.hpp"
 
+#include <utility>
+
 namespace duckdb {
 
 namespace {
@@ -34,12 +36,16 @@ unique_ptr<QueryResult> ExecuteSQLOrThrow(Connection &conn, const string &sql, c
 	return res;
 }
 
-unique_ptr<QueryResult> ExecutePreparedOrThrow(Connection &conn, const string &sql, vector<Value> &params,
-                                               const string &error_prefix) {
+template <typename... Args>
+unique_ptr<QueryResult> ExecutePreparedOrThrow(Connection &conn, const string &sql, const string &error_prefix,
+                                               Args &&...args) {
 	auto stmt = conn.Prepare(sql);
 	if (stmt->HasError()) {
 		throw InvalidInputException("%s: %s", error_prefix, stmt->GetError());
 	}
+	vector<Value> params;
+	params.reserve(sizeof...(Args));
+	(params.emplace_back(std::forward<Args>(args)), ...);
 	auto res = stmt->Execute(params);
 	if (res->HasError()) {
 		throw InvalidInputException("%s: %s", error_prefix, res->GetError());
@@ -48,10 +54,9 @@ unique_ptr<QueryResult> ExecutePreparedOrThrow(Connection &conn, const string &s
 }
 
 Value FetchTableDefinition(Connection &conn, const TableIdentifier &target) {
-	vector<Value> params = {Value(target.schema), Value(target.table)};
 	auto res = ExecutePreparedOrThrow(
-	    conn, "SELECT sql FROM duckdb_tables() WHERE schema_name = $1 AND table_name = $2 LIMIT 1;", params,
-	    "Failed to query table definition");
+	    conn, "SELECT sql FROM duckdb_tables() WHERE schema_name = $1 AND table_name = $2 LIMIT 1;",
+	    "Failed to query table definition", target.schema, target.table);
 	while (auto chunk = res->Fetch()) {
 		if (chunk->size() > 0) {
 			return chunk->GetValue(0, 0);
@@ -64,8 +69,7 @@ int64_t GetCurrentAppliedVersion(Connection &conn, const TableIdentifier &target
 	const string sql = string("SELECT COALESCE(MAX(version), 0) FROM ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 	                   DUCK_SCHEMA_VERSIONS_TABLE +
 	                   " WHERE target_schema = $1 AND target_table = $2 AND status = 'APPLIED';";
-	vector<Value> params = {Value(target.schema), Value(target.table)};
-	auto res = ExecutePreparedOrThrow(conn, sql, params, "Failed to query current schema version");
+	auto res = ExecutePreparedOrThrow(conn, sql, "Failed to query current schema version", target.schema, target.table);
 	while (auto chunk = res->Fetch()) {
 		if (chunk->size() > 0) {
 			return chunk->GetValue(0, 0).GetValue<int64_t>();
@@ -102,9 +106,8 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		const string delete_future_sql = string("DELETE FROM ") + DUCK_SCHEMA_METADATA_SCHEMA + "." +
 		                                 DUCK_SCHEMA_VERSIONS_TABLE +
 		                                 " WHERE target_schema = $1 AND target_table = $2 AND version > $3;";
-		vector<Value> delete_params = {Value(request.target.schema), Value(request.target.table),
-		                               Value::BIGINT(current_version)};
-		ExecutePreparedOrThrow(conn, delete_future_sql, delete_params, "Failed to truncate rolled-back versions");
+		ExecutePreparedOrThrow(conn, delete_future_sql, "Failed to truncate rolled-back versions",
+		                       request.target.schema, request.target.table, Value::BIGINT(current_version));
 
 		ExecuteSQLOrThrow(conn, request.roll_forward_sql,
 		                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", next_version));
@@ -117,12 +120,10 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 		                          "roll_forward_source, rollback_source, table_definition, status, description, "
 		                          "applied_at, rolled_back_at) "
 		                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'APPLIED', $9, CURRENT_TIMESTAMP, NULL);";
-		vector<Value> insert_params = {Value(request.target.schema), Value(request.target.table),
-		                               Value::BIGINT(next_version),  Value(request.roll_forward_sql),
-		                               Value(request.rollback_sql),  request.roll_forward_source,
-		                               request.rollback_source,      table_def,
-		                               request.description};
-		ExecutePreparedOrThrow(conn, insert_sql, insert_params, "Failed to record schema version");
+		ExecutePreparedOrThrow(conn, insert_sql, "Failed to record schema version", request.target.schema,
+		                       request.target.table, Value::BIGINT(next_version), request.roll_forward_sql,
+		                       request.rollback_sql, request.roll_forward_source, request.rollback_source, table_def,
+		                       request.description);
 
 		ExecuteSQLOrThrow(conn, "COMMIT;", "Failed to commit schema evolution");
 
