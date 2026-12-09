@@ -17,12 +17,6 @@ string TrimCopy(const string &input) {
 	return copy;
 }
 
-void RequireAutoCommit(ClientContext &context, const char *operation) {
-	if (!context.transaction.IsAutoCommit()) {
-		throw InvalidInputException("%s cannot be called inside an explicit transaction", operation);
-	}
-}
-
 void ValidateIdentifier(const string &value, const char *field_name) {
 	if (TrimCopy(value).empty()) {
 		throw InvalidInputException("%s cannot be empty", field_name);
@@ -48,19 +42,6 @@ unique_ptr<QueryResult> ExecutePreparedOrThrow(Connection &conn, const string &s
 		throw InvalidInputException("%s: %s", error_prefix, res->GetError());
 	}
 	return res;
-}
-
-bool MetadataTableExists(Connection &conn) {
-	vector<Value> params = {Value(DUCK_SCHEMA_METADATA_SCHEMA), Value(DUCK_SCHEMA_VERSIONS_TABLE)};
-	auto res = ExecutePreparedOrThrow(
-	    conn, "SELECT 1 FROM duckdb_tables() WHERE schema_name = $1 AND table_name = $2 LIMIT 1;", params,
-	    "Failed to check metadata table");
-	while (auto chunk = res->Fetch()) {
-		if (chunk->size() > 0) {
-			return true;
-		}
-	}
-	return false;
 }
 
 Value FetchTableDefinition(Connection &conn, const string &target_schema, const string &target_table) {
@@ -96,10 +77,11 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const strin
                                              const string &target_table, const string &roll_forward_sql,
                                              const string &rollback_sql, const Value &roll_forward_source,
                                              const Value &rollback_source, const Value &description) {
-	RequireAutoCommit(context, "duck_schema_evolve");
+	if (!context.transaction.IsAutoCommit()) {
+		throw InvalidInputException("duck_schema_evolve cannot be called inside an explicit transaction");
+	}
 	ValidateIdentifier(target_schema, "schema_name");
 	ValidateIdentifier(target_table, "table_name");
-
 	if (TrimCopy(roll_forward_sql).empty()) {
 		throw InvalidInputException("roll_forward_sql cannot be empty");
 	}
@@ -154,86 +136,6 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const strin
 		conn.Query("ROLLBACK;");
 		throw;
 	}
-}
-
-vector<VersionRecord> SchemaManager::ListVersions(ClientContext &context, const string &target_schema,
-                                                  const string &target_table, bool filter_by_table) {
-	auto &db = DatabaseInstance::GetDatabase(context);
-	Connection conn(db);
-	if (!MetadataTableExists(conn)) {
-		return {};
-	}
-
-	string sql = string("SELECT target_schema, target_table, version, status, roll_forward_sql, rollback_sql, "
-	                    "roll_forward_source, rollback_source, table_definition, description, applied_at, "
-	                    "rolled_back_at FROM ") +
-	             DUCK_SCHEMA_METADATA_SCHEMA + "." + DUCK_SCHEMA_VERSIONS_TABLE;
-	vector<Value> params;
-	if (filter_by_table) {
-		sql += " WHERE target_schema = $1 AND target_table = $2";
-		params.emplace_back(target_schema);
-		params.emplace_back(target_table);
-	}
-	sql += " ORDER BY target_schema, target_table, version;";
-
-	auto res = ExecutePreparedOrThrow(conn, sql, params, "Failed to list schema versions");
-	vector<VersionRecord> records;
-	while (auto chunk = res->Fetch()) {
-		for (idx_t row = 0; row < chunk->size(); row++) {
-			VersionRecord rec;
-			rec.target_schema = chunk->GetValue(0, row).GetValue<string>();
-			rec.target_table = chunk->GetValue(1, row).GetValue<string>();
-			rec.version = chunk->GetValue(2, row).GetValue<int64_t>();
-			rec.status = chunk->GetValue(3, row).GetValue<string>();
-			rec.roll_forward_sql = chunk->GetValue(4, row).GetValue<string>();
-			rec.rollback_sql = chunk->GetValue(5, row).GetValue<string>();
-			rec.roll_forward_source = chunk->GetValue(6, row);
-			rec.rollback_source = chunk->GetValue(7, row);
-			rec.table_definition = chunk->GetValue(8, row);
-			rec.description = chunk->GetValue(9, row);
-			rec.applied_at = chunk->GetValue(10, row);
-			rec.rolled_back_at = chunk->GetValue(11, row);
-			records.push_back(std::move(rec));
-		}
-	}
-	return records;
-}
-
-vector<CurrentSchemaRecord> SchemaManager::ListCurrentSchemas(ClientContext &context, const string &target_schema,
-                                                              const string &target_table, bool filter_by_table) {
-	auto &db = DatabaseInstance::GetDatabase(context);
-	Connection conn(db);
-	if (!MetadataTableExists(conn)) {
-		return {};
-	}
-
-	string sql = string("SELECT target_schema, target_table, version, table_definition, applied_at "
-	                    "FROM (SELECT target_schema, target_table, version, table_definition, applied_at, "
-	                    "ROW_NUMBER() OVER (PARTITION BY target_schema, target_table ORDER BY version DESC) AS rn "
-	                    "FROM ") +
-	             DUCK_SCHEMA_METADATA_SCHEMA + "." + DUCK_SCHEMA_VERSIONS_TABLE + " WHERE status = 'APPLIED'";
-	vector<Value> params;
-	if (filter_by_table) {
-		sql += " AND target_schema = $1 AND target_table = $2";
-		params.emplace_back(target_schema);
-		params.emplace_back(target_table);
-	}
-	sql += ") sub WHERE rn = 1 ORDER BY target_schema, target_table;";
-
-	auto res = ExecutePreparedOrThrow(conn, sql, params, "Failed to query current table schemas");
-	vector<CurrentSchemaRecord> records;
-	while (auto chunk = res->Fetch()) {
-		for (idx_t row = 0; row < chunk->size(); row++) {
-			CurrentSchemaRecord rec;
-			rec.target_schema = chunk->GetValue(0, row).GetValue<string>();
-			rec.target_table = chunk->GetValue(1, row).GetValue<string>();
-			rec.current_version = chunk->GetValue(2, row).GetValue<int64_t>();
-			rec.table_definition = chunk->GetValue(3, row);
-			rec.applied_at = chunk->GetValue(4, row);
-			records.push_back(std::move(rec));
-		}
-	}
-	return records;
 }
 
 } // namespace duckdb
