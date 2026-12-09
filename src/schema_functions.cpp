@@ -18,7 +18,7 @@ string ExtractRequiredString(const Value &val, const char *param_name) {
 	return val.GetValue<string>();
 }
 
-string ExtractSchemaNamedParam(const named_argument_map_t &named_parameters) {
+string ExtractSchemaNamedParam(const named_parameter_map_t &named_parameters) {
 	auto it = named_parameters.find("schema_name");
 	if (it == named_parameters.end()) {
 		return DEFAULT_SCHEMA;
@@ -26,7 +26,7 @@ string ExtractSchemaNamedParam(const named_argument_map_t &named_parameters) {
 	return ExtractRequiredString(it->second, "schema_name");
 }
 
-Value ExtractOptionalVarcharParam(const named_argument_map_t &named_parameters, const char *param_name) {
+Value ExtractOptionalVarcharParam(const named_parameter_map_t &named_parameters, const char *param_name) {
 	auto it = named_parameters.find(param_name);
 	return it != named_parameters.end() ? it->second : Value(LogicalType::VARCHAR);
 }
@@ -75,7 +75,7 @@ struct SingleRowState : public GlobalTableFunctionState {
 	bool done = false;
 };
 
-void AddEvolveOutputColumns(vector<LogicalType> &return_types, vector<Identifier> &names) {
+void AddEvolveOutputColumns(vector<LogicalType> &return_types, vector<string> &names) {
 	names.emplace_back("target_schema");
 	return_types.emplace_back(LogicalType::VARCHAR);
 
@@ -100,13 +100,13 @@ void WriteEvolveResult(const EvolveResult &res, DataChunk &output) {
 	output.SetValue(1, 0, Value(res.target.table));
 	output.SetValue(2, 0, Value::BIGINT(res.previous_version));
 	output.SetValue(3, 0, Value::BIGINT(res.new_version));
-	output.SetValue(4, 0, Value(res.status));
+	output.SetValue(4, 0, Value(string(res.status)));
 	output.SetValue(5, 0, res.table_definition);
 	output.SetCardinality(1);
 }
 
 unique_ptr<FunctionData> EvolveInlineBind(ClientContext &context, TableFunctionBindInput &input,
-                                          vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                          vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
 	bind_data->evolve.target = {ExtractSchemaNamedParam(input.named_parameters),
 	                            ExtractRequiredString(input.inputs[0], "table_name")};
@@ -118,7 +118,7 @@ unique_ptr<FunctionData> EvolveInlineBind(ClientContext &context, TableFunctionB
 }
 
 unique_ptr<FunctionData> EvolveFileBind(ClientContext &context, TableFunctionBindInput &input,
-                                        vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                        vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
 	bind_data->evolve.target = {ExtractSchemaNamedParam(input.named_parameters),
 	                            ExtractRequiredString(input.inputs[0], "table_name")};
@@ -134,7 +134,7 @@ unique_ptr<FunctionData> EvolveFileBind(ClientContext &context, TableFunctionBin
 }
 
 unique_ptr<FunctionData> EvolveSingleArgBind(ClientContext &context, TableFunctionBindInput &input,
-                                             vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                             vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
 	TableIdentifier target {ExtractSchemaNamedParam(input.named_parameters),
 	                        ExtractRequiredString(input.inputs[0], "table_name")};
@@ -160,7 +160,7 @@ unique_ptr<FunctionData> EvolveSingleArgBind(ClientContext &context, TableFuncti
 }
 
 unique_ptr<FunctionData> ReplayTargetBind(ClientContext &context, TableFunctionBindInput &input,
-                                          vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                          vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
 	bind_data->is_replay = true;
 	bind_data->replay.target = {ExtractSchemaNamedParam(input.named_parameters),
@@ -197,7 +197,7 @@ struct RollbackBindData : public TableFunctionData {
 };
 
 unique_ptr<FunctionData> RollbackBind(ClientContext &context, TableFunctionBindInput &input,
-                                      vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                      vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<RollbackBindData>();
 	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
 	                             ExtractRequiredString(input.inputs[0], "table_name")};
@@ -255,43 +255,40 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	TableFunctionSet evolve_set("duck_schema_evolve");
 	TableFunction evolve_inline({LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, EvolveExecute,
 	                            EvolveInlineBind, SingleRowInitGlobal);
-	evolve_inline.GetSignature()
-	    .AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA))
-	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
+	evolve_inline.named_parameters["schema_name"] = LogicalType::VARCHAR;
+	evolve_inline.named_parameters["description"] = LogicalType::VARCHAR;
 	evolve_set.AddFunction(evolve_inline);
 
 	TableFunction evolve_single({LogicalType::VARCHAR}, EvolveExecute, EvolveSingleArgBind, SingleRowInitGlobal);
-	evolve_single.GetSignature()
-	    .AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA))
-	    .AddKeywordOnly("roll_forward_sql", LogicalType::VARCHAR, Value(LogicalType::VARCHAR))
-	    .AddKeywordOnly("roll_forward_file", LogicalType::VARCHAR, Value(LogicalType::VARCHAR))
-	    .AddKeywordOnly("rollback_sql", LogicalType::VARCHAR, Value(LogicalType::VARCHAR))
-	    .AddKeywordOnly("rollback_file", LogicalType::VARCHAR, Value(LogicalType::VARCHAR))
-	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
+	evolve_single.named_parameters["schema_name"] = LogicalType::VARCHAR;
+	evolve_single.named_parameters["roll_forward_sql"] = LogicalType::VARCHAR;
+	evolve_single.named_parameters["roll_forward_file"] = LogicalType::VARCHAR;
+	evolve_single.named_parameters["rollback_sql"] = LogicalType::VARCHAR;
+	evolve_single.named_parameters["rollback_file"] = LogicalType::VARCHAR;
+	evolve_single.named_parameters["description"] = LogicalType::VARCHAR;
 	evolve_set.AddFunction(evolve_single);
 
 	TableFunction replay_to({LogicalType::VARCHAR, LogicalType::BIGINT}, EvolveExecute, ReplayTargetBind,
 	                        SingleRowInitGlobal);
-	replay_to.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	replay_to.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	evolve_set.AddFunction(replay_to);
 	loader.RegisterFunction(evolve_set);
 
 	TableFunction evolve_file("duck_schema_evolve_file",
 	                          {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, EvolveExecute,
 	                          EvolveFileBind, SingleRowInitGlobal);
-	evolve_file.GetSignature()
-	    .AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA))
-	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
+	evolve_file.named_parameters["schema_name"] = LogicalType::VARCHAR;
+	evolve_file.named_parameters["description"] = LogicalType::VARCHAR;
 	loader.RegisterFunction(evolve_file);
 
 	TableFunctionSet rollback_set("duck_schema_rollback");
 	TableFunction rollback_one({LogicalType::VARCHAR}, RollbackExecute, RollbackBind, SingleRowInitGlobal);
-	rollback_one.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	rollback_one.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	rollback_set.AddFunction(rollback_one);
 
 	TableFunction rollback_n({LogicalType::VARCHAR, LogicalType::BIGINT}, RollbackExecute, RollbackBind,
 	                         SingleRowInitGlobal);
-	rollback_n.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	rollback_n.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	rollback_set.AddFunction(rollback_n);
 	loader.RegisterFunction(rollback_set);
 }
