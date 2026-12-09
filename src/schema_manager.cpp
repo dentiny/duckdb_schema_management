@@ -123,4 +123,69 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	return result;
 }
 
+RollbackResult SchemaManager::RollbackN(ClientContext &context, const RollbackRequest &request) {
+	if (!context.transaction.IsAutoCommit()) {
+		throw InvalidInputException("duck_schema_rollback cannot be called inside an explicit transaction");
+	}
+	ValidateTableIdentifier(request.target);
+	if (request.steps <= 0) {
+		throw InvalidInputException("steps must be greater than 0");
+	}
+
+	auto &db = DatabaseInstance::GetDatabase(context);
+	Connection conn(db);
+	conn.BeginTransaction();
+
+	EnsureMetadataInitialized(conn);
+
+	auto res = ExecutePreparedOrThrow(conn, sql::LIST_APPLIED_VERSIONS_DESC, "Failed to query applied versions",
+	                                  request.target.schema, request.target.table);
+
+	struct AppliedVersion {
+		int64_t version;
+		string rollback_sql;
+	};
+	vector<AppliedVersion> applied;
+	while (auto chunk = res->Fetch()) {
+		for (idx_t row = 0; row < chunk->size(); row++) {
+			applied.push_back(
+			    {chunk->GetValue(0, row).GetValue<int64_t>(), chunk->GetValue(1, row).GetValue<string>()});
+		}
+	}
+
+	if (applied.empty()) {
+		throw InvalidInputException("No applied versions found for table '%s.%s'", request.target.schema,
+		                            request.target.table);
+	}
+	if (static_cast<idx_t>(request.steps) > applied.size()) {
+		throw InvalidInputException(
+		    "Cannot rollback %lld version(s) for table '%s.%s': only %llu applied version(s) available", request.steps,
+		    request.target.schema, request.target.table, static_cast<unsigned long long>(applied.size()));
+	}
+
+	const int64_t from_version = applied[0].version;
+	const int64_t to_version =
+	    (static_cast<idx_t>(request.steps) < applied.size()) ? applied[static_cast<idx_t>(request.steps)].version : 0;
+
+	for (int64_t i = 0; i < request.steps; i++) {
+		const auto &entry = applied[static_cast<idx_t>(i)];
+		ExecuteSQLOrThrow(conn, entry.rollback_sql,
+		                  StringUtil::Format("Failed to execute rollback_sql for version %lld", entry.version));
+		ExecutePreparedOrThrow(conn, sql::MARK_VERSION_ROLLED_BACK, "Failed to mark version rolled back",
+		                       request.target.schema, request.target.table, Value::BIGINT(entry.version));
+	}
+
+	Value table_def = FetchTableDefinition(conn, request.target);
+
+	conn.Commit();
+
+	RollbackResult result;
+	result.target = request.target;
+	result.from_version = from_version;
+	result.to_version = to_version;
+	result.rolled_back_count = request.steps;
+	result.table_definition = std::move(table_def);
+	return result;
+}
+
 } // namespace duckdb

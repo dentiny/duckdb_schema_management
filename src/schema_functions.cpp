@@ -92,6 +92,63 @@ void EvolveExecute(ClientContext &context, TableFunctionInput &data, DataChunk &
 	state.done = true;
 }
 
+struct RollbackBindData : public TableFunctionData {
+	RollbackRequest request;
+};
+
+unique_ptr<FunctionData> RollbackBind(ClientContext &context, TableFunctionBindInput &input,
+                                      vector<LogicalType> &return_types, vector<Identifier> &names) {
+	auto bind_data = make_uniq<RollbackBindData>();
+	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
+	                             ExtractRequiredString(input.inputs[0], "table_name")};
+	if (input.inputs.size() >= 2) {
+		if (input.inputs[1].IsNull()) {
+			throw InvalidInputException("steps cannot be NULL");
+		}
+		bind_data->request.steps = input.inputs[1].GetValue<int64_t>();
+	}
+
+	names.emplace_back("target_schema");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	names.emplace_back("target_table");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	names.emplace_back("from_version");
+	return_types.emplace_back(LogicalType::BIGINT);
+
+	names.emplace_back("to_version");
+	return_types.emplace_back(LogicalType::BIGINT);
+
+	names.emplace_back("rolled_back_count");
+	return_types.emplace_back(LogicalType::BIGINT);
+
+	names.emplace_back("table_definition");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
+	return std::move(bind_data);
+}
+
+void RollbackExecute(ClientContext &context, TableFunctionInput &data, DataChunk &output) {
+	auto &state = data.global_state->Cast<SingleRowState>();
+	if (state.done) {
+		output.SetCardinality(0);
+		return;
+	}
+
+	const auto &bind_data = data.bind_data->Cast<RollbackBindData>();
+	auto res = SchemaManager::RollbackN(context, bind_data.request);
+
+	output.SetValue(0, 0, Value(res.target.schema));
+	output.SetValue(1, 0, Value(res.target.table));
+	output.SetValue(2, 0, Value::BIGINT(res.from_version));
+	output.SetValue(3, 0, Value::BIGINT(res.to_version));
+	output.SetValue(4, 0, Value::BIGINT(res.rolled_back_count));
+	output.SetValue(5, 0, res.table_definition);
+	output.SetCardinality(1);
+	state.done = true;
+}
+
 } // namespace
 
 void RegisterSchemaFunctions(ExtensionLoader &loader) {
@@ -103,6 +160,17 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	    .AddKeywordOnly("description", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
 	evolve_set.AddFunction(evolve_inline);
 	loader.RegisterFunction(evolve_set);
+
+	TableFunctionSet rollback_set("duck_schema_rollback");
+	TableFunction rollback_one({LogicalType::VARCHAR}, RollbackExecute, RollbackBind, SingleRowInitGlobal);
+	rollback_one.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	rollback_set.AddFunction(rollback_one);
+
+	TableFunction rollback_n({LogicalType::VARCHAR, LogicalType::BIGINT}, RollbackExecute, RollbackBind,
+	                         SingleRowInitGlobal);
+	rollback_n.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	rollback_set.AddFunction(rollback_n);
+	loader.RegisterFunction(rollback_set);
 }
 
 } // namespace duckdb
