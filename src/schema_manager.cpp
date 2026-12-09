@@ -94,43 +94,33 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	Connection conn(db);
 	conn.BeginTransaction();
 
-	try {
-		EnsureMetadataInitialized(conn);
+	EnsureMetadataInitialized(conn);
 
-		const int64_t current_version = GetCurrentAppliedVersion(conn, request.target);
-		const int64_t next_version = current_version + 1;
+	const int64_t current_version = GetCurrentAppliedVersion(conn, request.target);
+	const int64_t next_version = current_version + 1;
 
-		ExecutePreparedOrThrow(conn, sql::DELETE_FUTURE_VERSIONS, "Failed to truncate rolled-back versions",
-		                       request.target.schema, request.target.table, Value::BIGINT(current_version));
+	ExecutePreparedOrThrow(conn, sql::DELETE_FUTURE_VERSIONS, "Failed to truncate rolled-back versions",
+	                       request.target.schema, request.target.table, Value::BIGINT(current_version));
 
-		ExecuteSQLOrThrow(conn, request.roll_forward_sql,
-		                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", next_version));
+	ExecuteSQLOrThrow(conn, request.roll_forward_sql,
+	                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", next_version));
 
-		Value table_def = FetchTableDefinition(conn, request.target);
+	Value table_def = FetchTableDefinition(conn, request.target);
 
-		ExecutePreparedOrThrow(conn, sql::INSERT_SCHEMA_VERSION, "Failed to record schema version",
-		                       request.target.schema, request.target.table, Value::BIGINT(next_version),
-		                       request.roll_forward_sql, request.rollback_sql, request.roll_forward_source,
-		                       request.rollback_source, table_def, request.description);
+	ExecutePreparedOrThrow(conn, sql::INSERT_SCHEMA_VERSION, "Failed to record schema version", request.target.schema,
+	                       request.target.table, Value::BIGINT(next_version), request.roll_forward_sql,
+	                       request.rollback_sql, request.roll_forward_source, request.rollback_source, table_def,
+	                       request.description);
 
-		conn.Commit();
+	conn.Commit();
 
-		EvolveResult result;
-		result.target = request.target;
-		result.previous_version = current_version;
-		result.new_version = next_version;
-		result.status = "APPLIED";
-		result.table_definition = std::move(table_def);
-		return result;
-	} catch (...) {
-		if (!conn.IsAutoCommit()) {
-			try {
-				conn.Rollback();
-			} catch (...) {
-			}
-		}
-		throw;
-	}
+	EvolveResult result;
+	result.target = request.target;
+	result.previous_version = current_version;
+	result.new_version = next_version;
+	result.status = "APPLIED";
+	result.table_definition = std::move(table_def);
+	return result;
 }
 
 } // namespace duckdb
