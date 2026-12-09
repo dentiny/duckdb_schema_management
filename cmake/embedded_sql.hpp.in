@@ -1,0 +1,8 @@
+#pragma once
+
+namespace duckdb {
+namespace sql {
+
+@EMBEDDED_SQL_ENTRIES@
+} // namespace sql
+} // namespace duckdb

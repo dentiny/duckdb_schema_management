@@ -1,9 +1,0 @@
-#pragma once
-
-namespace duckdb {
-
-constexpr const char *EXTENSION_SCHEMA_SQL = R"DUCK_SCHEMA_SQL(
-@EXTENSION_SCHEMA_SQL_CONTENT@
-)DUCK_SCHEMA_SQL";
-
-} // namespace duckdb
