@@ -90,7 +90,21 @@ CALL duck_schema_evolve('users');
 CALL duck_schema_evolve('users', 3);
 ```
 
-### 5. Inspect History
+### 5. Check Current & Latest Version
+
+```sql
+-- Check a specific table's version (default schema_name := 'main')
+SELECT * FROM duck_schema_version('users');
+CALL duck_schema_version('events', schema_name := 'analytics');
+
+-- List latest version info for all tracked tables (optionally filtered by schema_name)
+SELECT * FROM duck_schema_version();
+SELECT * FROM duck_schema_version(schema_name := 'main');
+```
+
+Returns `target_schema`, `target_table`, `current_version` (highest `APPLIED` version, or `0`), `latest_stored_version` (highest stored version including `ROLLED_BACK` versions, or `0`), `table_definition`, `description`, and `applied_at`.
+
+### 6. Inspect Full History
 
 Query `_duck_schema.table_versions` directly with standard SQL:
 
