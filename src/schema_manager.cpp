@@ -118,7 +118,7 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	result.target = request.target;
 	result.previous_version = current_version;
 	result.new_version = next_version;
-	result.status = "APPLIED";
+	result.status = STATUS_APPLIED;
 	result.table_definition = std::move(table_def);
 	return result;
 }
