@@ -94,13 +94,13 @@ CALL duck_schema_evolve('users', 3);
 ### 5. Check Current & Latest Version
 
 ```sql
--- Check a specific table's version (defaults: active catalog, schema_name := 'main')
+-- Check a specific table's version in the current catalog (default schema_name := 'main')
 SELECT * FROM duck_schema_version('users');
-CALL duck_schema_version('events', catalog_name := 'db1', schema_name := 'analytics');
+CALL duck_schema_version('events', schema_name := 'analytics');
 
--- List latest version info for all tracked tables across attached databases (optionally filtered by catalog_name / schema_name)
+-- List latest version info for all tracked tables in the current catalog (optionally filtered by schema_name)
 SELECT * FROM duck_schema_version();
-SELECT * FROM duck_schema_version(catalog_name := 'db1', schema_name := 'main');
+SELECT * FROM duck_schema_version(schema_name := 'main');
 ```
 
 Returns `target_catalog`, `target_schema`, `target_table`, `current_version` (highest `APPLIED` version, or `0`), `latest_stored_version` (highest stored version including `ROLLED_BACK` versions, or `0`), `table_definition`, `description`, and `applied_at`.

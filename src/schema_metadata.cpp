@@ -1,8 +1,11 @@
 #include "schema_metadata.hpp"
 
+#include "duckdb/catalog/catalog.hpp"
+#include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/qualified_name.hpp"
 #include "embedded_sql.hpp"
 
 namespace duckdb {
@@ -18,22 +21,11 @@ void EnsureMetadataInitialized(Connection &conn, const string &catalog) {
 	}
 }
 
-bool HasMetadataTable(Connection &conn, const string &catalog) {
-	auto stmt = conn.Prepare(sql::HAS_METADATA_TABLE);
-	if (stmt->HasError()) {
-		throw InvalidInputException("Failed to check duck_schema metadata existence: %s", stmt->GetError());
-	}
-	vector<Value> params {Value(catalog)};
-	auto res = stmt->Execute(params);
-	if (res->HasError()) {
-		throw InvalidInputException("Failed to check duck_schema metadata existence: %s", res->GetError());
-	}
-	while (auto chunk = res->Fetch()) {
-		if (chunk->size() > 0) {
-			return true;
-		}
-	}
-	return false;
+bool HasMetadataTable(ClientContext &context, const string &catalog) {
+	auto entry = Catalog::GetEntry<TableCatalogEntry>(
+	    context, QualifiedName(Identifier(catalog), Identifier("_duck_schema"), Identifier("table_versions")),
+	    OnEntryNotFound::RETURN_NULL);
+	return entry != nullptr;
 }
 
 } // namespace duckdb

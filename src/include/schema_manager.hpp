@@ -74,8 +74,8 @@ public:
 	static RollbackResult RollbackN(ClientContext &context, const RollbackRequest &request);
 	// Returns current applied and latest stored version info for a single table.
 	static TableVersionInfo GetTableVersion(ClientContext &context, const TableIdentifier &target);
-	// Lists version info for all tracked tables, optionally filtered by catalog_name and/or schema_name (NULL for all).
-	static vector<TableVersionInfo> ListTableVersions(ClientContext &context, const Value &catalog_filter,
+	// Lists version info for all tracked tables in the given catalog, optionally filtered by schema_name (NULL for all).
+	static vector<TableVersionInfo> ListTableVersions(ClientContext &context, const string &catalog,
 	                                                  const Value &schema_filter);
 };
 

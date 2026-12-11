@@ -289,11 +289,12 @@ TableVersionInfo SchemaManager::GetTableVersion(ClientContext &context, const Ta
 	TableVersionInfo info;
 	info.target = target;
 
-	auto &db = DatabaseInstance::GetDatabase(context);
-	Connection conn(db);
-	if (!HasMetadataTable(conn, target.catalog)) {
+	if (!HasMetadataTable(context, target.catalog)) {
 		return info;
 	}
+
+	auto &db = DatabaseInstance::GetDatabase(context);
+	Connection conn(db);
 
 	auto res = ExecutePreparedOrThrow(conn, QualifyMetadataSQL(sql::GET_TABLE_VERSION_INFO, target.catalog),
 	                                  "Failed to query table version info", target.schema, target.table);
@@ -310,45 +311,35 @@ TableVersionInfo SchemaManager::GetTableVersion(ClientContext &context, const Ta
 	return info;
 }
 
-vector<TableVersionInfo> SchemaManager::ListTableVersions(ClientContext &context, const Value &catalog_filter,
+vector<TableVersionInfo> SchemaManager::ListTableVersions(ClientContext &context, const string &raw_catalog,
                                                           const Value &schema_filter) {
+	const string catalog = ResolveCatalogName(context, raw_catalog);
 	if (!schema_filter.IsNull() && IsBlank(schema_filter.GetValue<string>())) {
 		throw InvalidInputException("schema_name cannot be empty");
 	}
 
-	vector<string> catalogs;
-	if (!catalog_filter.IsNull()) {
-		catalogs.push_back(ResolveCatalogName(context, catalog_filter.GetValue<string>()));
-	} else {
-		for (const auto &attached_db : DatabaseManager::Get(context).GetDatabases()) {
-			catalogs.push_back(attached_db->GetName().GetIdentifierName());
-		}
-		std::sort(catalogs.begin(), catalogs.end());
+	vector<TableVersionInfo> results;
+	if (!HasMetadataTable(context, catalog)) {
+		return results;
 	}
 
-	vector<TableVersionInfo> results;
 	auto &db = DatabaseInstance::GetDatabase(context);
 	Connection conn(db);
 
-	for (const auto &catalog : catalogs) {
-		if (!HasMetadataTable(conn, catalog)) {
-			continue;
-		}
-		auto res = ExecutePreparedOrThrow(conn, QualifyMetadataSQL(sql::LIST_ALL_TABLE_VERSIONS, catalog),
-		                                  "Failed to list table versions", schema_filter);
-		while (auto chunk = res->Fetch()) {
-			for (idx_t row = 0; row < chunk->size(); row++) {
-				TableVersionInfo info;
-				info.target.catalog = catalog;
-				info.target.schema = chunk->GetValue(0, row).GetValue<string>();
-				info.target.table = chunk->GetValue(1, row).GetValue<string>();
-				info.current_version = chunk->GetValue(2, row).GetValue<int64_t>();
-				info.latest_stored_version = chunk->GetValue(3, row).GetValue<int64_t>();
-				info.table_definition = chunk->GetValue(4, row);
-				info.description = chunk->GetValue(5, row);
-				info.applied_at = chunk->GetValue(6, row);
-				results.push_back(std::move(info));
-			}
+	auto res = ExecutePreparedOrThrow(conn, QualifyMetadataSQL(sql::LIST_ALL_TABLE_VERSIONS, catalog),
+	                                  "Failed to list table versions", schema_filter);
+	while (auto chunk = res->Fetch()) {
+		for (idx_t row = 0; row < chunk->size(); row++) {
+			TableVersionInfo info;
+			info.target.catalog = catalog;
+			info.target.schema = chunk->GetValue(0, row).GetValue<string>();
+			info.target.table = chunk->GetValue(1, row).GetValue<string>();
+			info.current_version = chunk->GetValue(2, row).GetValue<int64_t>();
+			info.latest_stored_version = chunk->GetValue(3, row).GetValue<int64_t>();
+			info.table_definition = chunk->GetValue(4, row);
+			info.description = chunk->GetValue(5, row);
+			info.applied_at = chunk->GetValue(6, row);
+			results.push_back(std::move(info));
 		}
 	}
 	return results;
