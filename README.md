@@ -4,7 +4,8 @@ A DuckDB extension for managing per-table schema evolution with versioned roll-f
 
 ## Features
 
-- **Per-table versioned migrations**: Each `(schema_name, table_name)` maintains an independent version history (`1, 2, 3, ...`).
+- **Per-table versioned migrations**: Each `(catalog_name, schema_name, table_name)` maintains an independent version history (`1, 2, 3, ...`).
+- **Portable per-database metadata**: Metadata is stored in `<catalog>._duck_schema.table_versions` inside each target database, preserving history across `DETACH` / `ATTACH` aliases and enabling single-transaction atomicity per database.
 - **Atomic execution**: Each evolve, replay, or rollback runs inside a single transaction—any SQL error leaves both the target table and metadata untouched.
 - **Inline SQL & SQL file inputs**: Pass SQL strings, `.sql` file paths, or mix both; file contents are persisted in `_duck_schema.table_versions` so rollbacks remain self-contained.
 - **Non-destructive rollback & replay**: Rolling back marks versions as `ROLLED_BACK` while preserving their SQL for replay. Supplying new SQL after a rollback truncates any previously rolled-back future versions.
@@ -12,7 +13,7 @@ A DuckDB extension for managing per-table schema evolution with versioned roll-f
 
 ## Metadata Table
 
-All schema evolution history is automatically stored in `_duck_schema.table_versions`:
+All schema evolution history is automatically stored per target database in `<catalog>._duck_schema.table_versions`:
 
 | Column | Type | Description |
 |---|---|---|
@@ -93,16 +94,16 @@ CALL duck_schema_evolve('users', 3);
 ### 5. Check Current & Latest Version
 
 ```sql
--- Check a specific table's version (default schema_name := 'main')
+-- Check a specific table's version in the current catalog (default schema_name := 'main')
 SELECT * FROM duck_schema_version('users');
 CALL duck_schema_version('events', schema_name := 'analytics');
 
--- List latest version info for all tracked tables (optionally filtered by schema_name)
+-- List latest version info for all tracked tables in the current catalog (optionally filtered by schema_name)
 SELECT * FROM duck_schema_version();
 SELECT * FROM duck_schema_version(schema_name := 'main');
 ```
 
-Returns `target_schema`, `target_table`, `current_version` (highest `APPLIED` version, or `0`), `latest_stored_version` (highest stored version including `ROLLED_BACK` versions, or `0`), `table_definition`, `description`, and `applied_at`.
+Returns `target_catalog`, `target_schema`, `target_table`, `current_version` (highest `APPLIED` version, or `0`), `latest_stored_version` (highest stored version including `ROLLED_BACK` versions, or `0`), `table_definition`, `description`, and `applied_at`.
 
 ### 6. Inspect Full History
 
