@@ -1,6 +1,6 @@
-CREATE SCHEMA IF NOT EXISTS _duck_schema;
+CREATE SCHEMA IF NOT EXISTS {CATALOG}._duck_schema;
 
-CREATE TABLE IF NOT EXISTS _duck_schema.table_versions (
+CREATE TABLE IF NOT EXISTS {CATALOG}._duck_schema.table_versions (
     target_schema VARCHAR NOT NULL,
     target_table VARCHAR NOT NULL,
     version BIGINT NOT NULL,

@@ -5,6 +5,7 @@
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/function/function_set.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/main/database_manager.hpp"
 #include "schema_manager.hpp"
 
 namespace duckdb {
@@ -18,12 +19,21 @@ string ExtractRequiredString(const Value &val, const char *param_name) {
 	return val.GetValue<string>();
 }
 
+string CurrentCatalogName(ClientContext &context) {
+	return DatabaseManager::GetDefaultDatabase(context);
+}
+
 string ExtractSchemaNamedParam(const named_parameter_map_t &named_parameters) {
 	auto it = named_parameters.find("schema_name");
 	if (it == named_parameters.end()) {
 		return DEFAULT_SCHEMA;
 	}
 	return ExtractRequiredString(it->second, "schema_name");
+}
+
+TableIdentifier ExtractTargetIdentifier(ClientContext &context, const TableFunctionBindInput &input) {
+	return {CurrentCatalogName(context), ExtractSchemaNamedParam(input.named_parameters),
+	        ExtractRequiredString(input.inputs[0], "table_name")};
 }
 
 Value ExtractOptionalVarcharParam(const named_parameter_map_t &named_parameters, const char *param_name) {
@@ -76,6 +86,8 @@ struct SingleRowState : public GlobalTableFunctionState {
 };
 
 void AddEvolveOutputColumns(vector<LogicalType> &return_types, vector<string> &names) {
+	names.emplace_back("target_catalog");
+	return_types.emplace_back(LogicalType::VARCHAR);
 	names.emplace_back("target_schema");
 	return_types.emplace_back(LogicalType::VARCHAR);
 
@@ -96,20 +108,20 @@ void AddEvolveOutputColumns(vector<LogicalType> &return_types, vector<string> &n
 }
 
 void WriteEvolveResult(const EvolveResult &res, DataChunk &output) {
-	output.SetValue(0, 0, Value(res.target.schema));
-	output.SetValue(1, 0, Value(res.target.table));
-	output.SetValue(2, 0, Value::BIGINT(res.previous_version));
-	output.SetValue(3, 0, Value::BIGINT(res.new_version));
-	output.SetValue(4, 0, Value(res.status));
-	output.SetValue(5, 0, res.table_definition);
+	output.SetValue(0, 0, Value(res.target.catalog));
+	output.SetValue(1, 0, Value(res.target.schema));
+	output.SetValue(2, 0, Value(res.target.table));
+	output.SetValue(3, 0, Value::BIGINT(res.previous_version));
+	output.SetValue(4, 0, Value::BIGINT(res.new_version));
+	output.SetValue(5, 0, Value(res.status));
+	output.SetValue(6, 0, res.table_definition);
 	output.SetCardinality(1);
 }
 
 unique_ptr<FunctionData> EvolveInlineBind(ClientContext &context, TableFunctionBindInput &input,
                                           vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
-	bind_data->evolve.target = {ExtractSchemaNamedParam(input.named_parameters),
-	                            ExtractRequiredString(input.inputs[0], "table_name")};
+	bind_data->evolve.target = ExtractTargetIdentifier(context, input);
 	bind_data->evolve.roll_forward_sql = ExtractRequiredString(input.inputs[1], "roll_forward_sql");
 	bind_data->evolve.rollback_sql = ExtractRequiredString(input.inputs[2], "rollback_sql");
 	bind_data->evolve.description = ExtractOptionalVarcharParam(input.named_parameters, "description");
@@ -120,8 +132,7 @@ unique_ptr<FunctionData> EvolveInlineBind(ClientContext &context, TableFunctionB
 unique_ptr<FunctionData> EvolveFileBind(ClientContext &context, TableFunctionBindInput &input,
                                         vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
-	bind_data->evolve.target = {ExtractSchemaNamedParam(input.named_parameters),
-	                            ExtractRequiredString(input.inputs[0], "table_name")};
+	bind_data->evolve.target = ExtractTargetIdentifier(context, input);
 	const string up_path = ExtractRequiredString(input.inputs[1], "roll_forward_file");
 	const string down_path = ExtractRequiredString(input.inputs[2], "rollback_file");
 	bind_data->evolve.roll_forward_sql = ReadSQLFile(context, up_path);
@@ -136,8 +147,7 @@ unique_ptr<FunctionData> EvolveFileBind(ClientContext &context, TableFunctionBin
 unique_ptr<FunctionData> EvolveSingleArgBind(ClientContext &context, TableFunctionBindInput &input,
                                              vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
-	TableIdentifier target {ExtractSchemaNamedParam(input.named_parameters),
-	                        ExtractRequiredString(input.inputs[0], "table_name")};
+	TableIdentifier target = ExtractTargetIdentifier(context, input);
 
 	Value up_sql = ExtractOptionalVarcharParam(input.named_parameters, "roll_forward_sql");
 	Value up_file = ExtractOptionalVarcharParam(input.named_parameters, "roll_forward_file");
@@ -163,8 +173,7 @@ unique_ptr<FunctionData> ReplayTargetBind(ClientContext &context, TableFunctionB
                                           vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<EvolveBindData>();
 	bind_data->is_replay = true;
-	bind_data->replay.target = {ExtractSchemaNamedParam(input.named_parameters),
-	                            ExtractRequiredString(input.inputs[0], "table_name")};
+	bind_data->replay.target = ExtractTargetIdentifier(context, input);
 	if (input.inputs[1].IsNull()) {
 		throw InvalidInputException("target_version cannot be NULL");
 	}
@@ -199,14 +208,16 @@ struct RollbackBindData : public TableFunctionData {
 unique_ptr<FunctionData> RollbackBind(ClientContext &context, TableFunctionBindInput &input,
                                       vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<RollbackBindData>();
-	bind_data->request.target = {ExtractSchemaNamedParam(input.named_parameters),
-	                             ExtractRequiredString(input.inputs[0], "table_name")};
+	bind_data->request.target = ExtractTargetIdentifier(context, input);
 	if (input.inputs.size() >= 2) {
 		if (input.inputs[1].IsNull()) {
 			throw InvalidInputException("steps cannot be NULL");
 		}
 		bind_data->request.steps = input.inputs[1].GetValue<int64_t>();
 	}
+
+	names.emplace_back("target_catalog");
+	return_types.emplace_back(LogicalType::VARCHAR);
 
 	names.emplace_back("target_schema");
 	return_types.emplace_back(LogicalType::VARCHAR);
@@ -239,12 +250,13 @@ void RollbackExecute(ClientContext &context, TableFunctionInput &data, DataChunk
 	const auto &bind_data = data.bind_data->Cast<RollbackBindData>();
 	auto res = SchemaManager::RollbackN(context, bind_data.request);
 
-	output.SetValue(0, 0, Value(res.target.schema));
-	output.SetValue(1, 0, Value(res.target.table));
-	output.SetValue(2, 0, Value::BIGINT(res.from_version));
-	output.SetValue(3, 0, Value::BIGINT(res.to_version));
-	output.SetValue(4, 0, Value::BIGINT(res.rolled_back_count));
-	output.SetValue(5, 0, res.table_definition);
+	output.SetValue(0, 0, Value(res.target.catalog));
+	output.SetValue(1, 0, Value(res.target.schema));
+	output.SetValue(2, 0, Value(res.target.table));
+	output.SetValue(3, 0, Value::BIGINT(res.from_version));
+	output.SetValue(4, 0, Value::BIGINT(res.to_version));
+	output.SetValue(5, 0, Value::BIGINT(res.rolled_back_count));
+	output.SetValue(6, 0, res.table_definition);
 	output.SetCardinality(1);
 	state.done = true;
 }
@@ -252,6 +264,7 @@ void RollbackExecute(ClientContext &context, TableFunctionInput &data, DataChunk
 struct VersionBindData : public TableFunctionData {
 	bool single_table = false;
 	TableIdentifier target;
+	string catalog;
 	Value schema_filter = Value(LogicalType::VARCHAR);
 };
 
@@ -261,7 +274,10 @@ struct VersionQueryState : public GlobalTableFunctionState {
 	idx_t offset = 0;
 };
 
-void AddVersionOutputColumns(vector<LogicalType> &return_types, vector<Identifier> &names) {
+void AddVersionOutputColumns(vector<LogicalType> &return_types, vector<string> &names) {
+	names.emplace_back("target_catalog");
+	return_types.emplace_back(LogicalType::VARCHAR);
+
 	names.emplace_back("target_schema");
 	return_types.emplace_back(LogicalType::VARCHAR);
 
@@ -285,19 +301,19 @@ void AddVersionOutputColumns(vector<LogicalType> &return_types, vector<Identifie
 }
 
 unique_ptr<FunctionData> VersionSingleBind(ClientContext &context, TableFunctionBindInput &input,
-                                           vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                           vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<VersionBindData>();
 	bind_data->single_table = true;
-	bind_data->target = {ExtractSchemaNamedParam(input.named_parameters),
-	                     ExtractRequiredString(input.inputs[0], "table_name")};
+	bind_data->target = ExtractTargetIdentifier(context, input);
 	AddVersionOutputColumns(return_types, names);
 	return std::move(bind_data);
 }
 
 unique_ptr<FunctionData> VersionListBind(ClientContext &context, TableFunctionBindInput &input,
-                                         vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                         vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<VersionBindData>();
 	bind_data->single_table = false;
+	bind_data->catalog = CurrentCatalogName(context);
 	bind_data->schema_filter = ExtractOptionalVarcharParam(input.named_parameters, "schema_name");
 	AddVersionOutputColumns(return_types, names);
 	return std::move(bind_data);
@@ -315,7 +331,7 @@ void VersionExecute(ClientContext &context, TableFunctionInput &data, DataChunk 
 		if (bind_data.single_table) {
 			state.rows.push_back(SchemaManager::GetTableVersion(context, bind_data.target));
 		} else {
-			state.rows = SchemaManager::ListTableVersions(context, bind_data.schema_filter);
+			state.rows = SchemaManager::ListTableVersions(context, bind_data.catalog, bind_data.schema_filter);
 		}
 		state.fetched = true;
 	}
@@ -328,13 +344,14 @@ void VersionExecute(ClientContext &context, TableFunctionInput &data, DataChunk 
 	const idx_t count = MinValue<idx_t>(STANDARD_VECTOR_SIZE, state.rows.size() - state.offset);
 	for (idx_t i = 0; i < count; i++) {
 		const auto &row = state.rows[state.offset + i];
-		output.SetValue(0, i, Value(row.target.schema));
-		output.SetValue(1, i, Value(row.target.table));
-		output.SetValue(2, i, Value::BIGINT(row.current_version));
-		output.SetValue(3, i, Value::BIGINT(row.latest_stored_version));
-		output.SetValue(4, i, row.table_definition);
-		output.SetValue(5, i, row.description);
-		output.SetValue(6, i, row.applied_at);
+		output.SetValue(0, i, Value(row.target.catalog));
+		output.SetValue(1, i, Value(row.target.schema));
+		output.SetValue(2, i, Value(row.target.table));
+		output.SetValue(3, i, Value::BIGINT(row.current_version));
+		output.SetValue(4, i, Value::BIGINT(row.latest_stored_version));
+		output.SetValue(5, i, row.table_definition);
+		output.SetValue(6, i, row.description);
+		output.SetValue(7, i, row.applied_at);
 	}
 	state.offset += count;
 	output.SetCardinality(count);
@@ -385,11 +402,11 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 
 	TableFunctionSet version_set("duck_schema_version");
 	TableFunction version_single({LogicalType::VARCHAR}, VersionExecute, VersionSingleBind, VersionInitGlobal);
-	version_single.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(DEFAULT_SCHEMA));
+	version_single.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	version_set.AddFunction(version_single);
 
 	TableFunction version_all({}, VersionExecute, VersionListBind, VersionInitGlobal);
-	version_all.GetSignature().AddKeywordOnly("schema_name", LogicalType::VARCHAR, Value(LogicalType::VARCHAR));
+	version_all.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	version_set.AddFunction(version_all);
 	loader.RegisterFunction(version_set);
 }

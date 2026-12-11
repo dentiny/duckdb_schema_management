@@ -1,0 +1,131 @@
+# name: test/sql/duck_schema_catalog.test
+# description: test catalog / database identity and per-database metadata storage
+# group: [sql]
+
+require duck_schema
+
+statement ok
+ATTACH ':memory:' AS db1;
+
+statement ok
+ATTACH ':memory:' AS db2;
+
+# Evolve db1.main.users in db1
+statement ok
+USE db1;
+
+query IIIIII
+SELECT target_catalog, target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'users',
+    'CREATE TABLE users (id INTEGER, db1_col VARCHAR);',
+    'DROP TABLE users;'
+);
+----
+db1	main	users	0	1	APPLIED
+
+# Evolve db2.main.users with a different schema in db2
+statement ok
+USE db2;
+
+query IIIIII
+SELECT target_catalog, target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'users',
+    'CREATE TABLE users (id BIGINT, db2_col BOOLEAN);',
+    'DROP TABLE users;'
+);
+----
+db2	main	users	0	1	APPLIED
+
+# Verify each catalog captured its own exact DDL (no cross-catalog collision)
+query I
+SELECT table_definition LIKE '%db2_col%'
+FROM duck_schema_version('users');
+----
+true
+
+statement ok
+USE db1;
+
+query I
+SELECT table_definition LIKE '%db1_col%'
+FROM duck_schema_version('users');
+----
+true
+
+# Verify metadata is stored inside each target database
+query I
+SELECT COUNT(*) FROM db1._duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
+----
+1
+
+query I
+SELECT COUNT(*) FROM db2._duck_schema.table_versions WHERE target_schema = 'main' AND target_table = 'users';
+----
+1
+
+# duck_schema_version() lists only tracked tables in the current catalog
+query IIIII
+SELECT target_catalog, target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version();
+----
+db1	main	users	1	1
+
+# Rolling back db1.main.users does not affect db2.main.users
+query IIIIII
+SELECT target_catalog, target_schema, target_table, from_version, to_version, rolled_back_count
+FROM duck_schema_rollback('users');
+----
+db1	main	users	1	0	1
+
+statement ok
+USE db2;
+
+query IIIII
+SELECT target_catalog, target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version();
+----
+db2	main	users	1	1
+
+# Replay in db1 works independently
+statement ok
+USE db1;
+
+query IIIIII
+SELECT target_catalog, target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve('users');
+----
+db1	main	users	0	1	APPLIED
+
+# Database file portability: metadata travels with the file across detach/re-attach with a new alias
+statement ok
+ATTACH '__TEST_DIR__/portable.duckdb' AS orig_db;
+
+statement ok
+USE orig_db;
+
+statement ok
+CALL duck_schema_evolve(
+    'orders',
+    'CREATE TABLE orders (order_id INTEGER, amount DOUBLE);',
+    'DROP TABLE orders;'
+);
+
+statement ok
+USE memory;
+
+statement ok
+DETACH orig_db;
+
+statement ok
+ATTACH '__TEST_DIR__/portable.duckdb' AS renamed_db;
+
+statement ok
+USE renamed_db;
+
+query IIIII
+SELECT target_catalog, target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version('orders');
+----
+renamed_db	main	orders	1	1
