@@ -1,4 +1,4 @@
-INSERT INTO _duck_schema.table_versions (
+INSERT INTO {CATALOG}._duck_schema.table_versions (
     target_schema,
     target_table,
     version,

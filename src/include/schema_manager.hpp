@@ -10,11 +10,12 @@ namespace duckdb {
 constexpr std::string_view STATUS_APPLIED = "APPLIED";
 
 struct TableIdentifier {
+	string catalog;
 	string schema;
 	string table;
 
 	bool operator==(const TableIdentifier &other) const {
-		return schema == other.schema && table == other.table;
+		return catalog == other.catalog && schema == other.schema && table == other.table;
 	}
 };
 
@@ -73,8 +74,9 @@ public:
 	static RollbackResult RollbackN(ClientContext &context, const RollbackRequest &request);
 	// Returns current applied and latest stored version info for a single table.
 	static TableVersionInfo GetTableVersion(ClientContext &context, const TableIdentifier &target);
-	// Lists version info for all tracked tables, optionally filtered by schema_name (NULL for all schemas).
-	static vector<TableVersionInfo> ListTableVersions(ClientContext &context, const Value &schema_filter);
+	// Lists version info for all tracked tables, optionally filtered by catalog_name and/or schema_name (NULL for all).
+	static vector<TableVersionInfo> ListTableVersions(ClientContext &context, const Value &catalog_filter,
+	                                                  const Value &schema_filter);
 };
 
 } // namespace duckdb
