@@ -1,0 +1,51 @@
+# name: test/sql/duck_schema_reopen.test
+# description: test persistence of schema version history across database close and reopen
+# group: [sql]
+
+require duck_schema
+
+load {TEST_DIR}/reopen.duckdb
+
+statement ok
+CALL duck_schema_evolve(
+    'items',
+    'CREATE TABLE items (id INTEGER, title VARCHAR);',
+    'DROP TABLE items;',
+    description := 'create items'
+);
+
+statement ok
+CALL duck_schema_evolve(
+    'items',
+    'ALTER TABLE items ADD COLUMN price DOUBLE;',
+    'ALTER TABLE items DROP COLUMN price;',
+    description := 'add price'
+);
+
+restart
+
+# Verify schema, version info, and rollback work after closing and reopening the database
+query IIIII
+SELECT target_schema, target_table, current_version, latest_stored_version, description
+FROM duck_schema_version('items');
+----
+main	items	2	2	add price
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE items);
+----
+id	INTEGER
+title	VARCHAR
+price	DOUBLE
+
+query IIIII
+SELECT target_schema, target_table, from_version, to_version, rolled_back_count
+FROM duck_schema_rollback('items', 1);
+----
+main	items	2	1	1
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE items);
+----
+id	INTEGER
+title	VARCHAR

@@ -8,11 +8,12 @@ namespace duckdb {
 constexpr const char *STATUS_APPLIED = "APPLIED";
 
 struct TableIdentifier {
+	string catalog;
 	string schema;
 	string table;
 
 	bool operator==(const TableIdentifier &other) const {
-		return schema == other.schema && table == other.table;
+		return catalog == other.catalog && schema == other.schema && table == other.table;
 	}
 };
 
@@ -52,6 +53,15 @@ struct RollbackResult {
 	Value table_definition;
 };
 
+struct TableVersionInfo {
+	TableIdentifier target;
+	int64_t current_version = 0;
+	int64_t latest_stored_version = 0;
+	Value table_definition = Value(LogicalType::VARCHAR);
+	Value description = Value(LogicalType::VARCHAR);
+	Value applied_at = Value(LogicalType::TIMESTAMP);
+};
+
 class SchemaManager {
 public:
 	// Applies a new roll-forward SQL version (cur + 1), truncating any rolled-back future versions.
@@ -60,6 +70,11 @@ public:
 	static EvolveResult ReplayToVersion(ClientContext &context, const ReplayRequest &request);
 	// Rolls back N applied versions in reverse order, preserving stored SQL as ROLLED_BACK.
 	static RollbackResult RollbackN(ClientContext &context, const RollbackRequest &request);
+	// Returns current applied and latest stored version info for a single table.
+	static TableVersionInfo GetTableVersion(ClientContext &context, const TableIdentifier &target);
+	// Lists version info for all tracked tables in the given catalog, optionally filtered by schema_name (NULL for all).
+	static vector<TableVersionInfo> ListTableVersions(ClientContext &context, const string &catalog,
+	                                                  const Value &schema_filter);
 };
 
 } // namespace duckdb
