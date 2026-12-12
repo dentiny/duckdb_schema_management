@@ -129,3 +129,50 @@ SELECT target_catalog, target_schema, target_table, current_version, latest_stor
 FROM duck_schema_version('orders');
 ----
 renamed_db	main	orders	1	1
+
+# Explicit catalog_name named parameter works without switching default catalog via USE
+statement ok
+USE memory;
+
+query IIIIII
+SELECT target_catalog, target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve(
+    'events',
+    catalog_name := 'db2',
+    roll_forward_sql := 'CREATE TABLE events (id INTEGER, payload VARCHAR);',
+    rollback_sql := 'DROP TABLE events;'
+);
+----
+db2	main	events	0	1	APPLIED
+
+query IIIII
+SELECT target_catalog, target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version('events', catalog_name := 'db2');
+----
+db2	main	events	1	1
+
+query IIIII
+SELECT target_catalog, target_schema, target_table, current_version, latest_stored_version
+FROM duck_schema_version(catalog_name := 'db2')
+ORDER BY target_table;
+----
+db2	main	events	1	1
+db2	main	users	1	1
+
+query IIIIII
+SELECT target_catalog, target_schema, target_table, from_version, to_version, rolled_back_count
+FROM duck_schema_rollback('events', catalog_name := 'db2');
+----
+db2	main	events	1	0	1
+
+query IIIIII
+SELECT target_catalog, target_schema, target_table, previous_version, new_version, status
+FROM duck_schema_evolve('events', catalog_name := 'db2');
+----
+db2	main	events	0	1	APPLIED
+
+statement error
+SELECT * FROM duck_schema_version(catalog_name := 'no_such_db');
+----
+Catalog 'no_such_db' does not exist
+
