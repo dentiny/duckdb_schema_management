@@ -100,7 +100,7 @@ db1	main	users	0	1	APPLIED
 
 # Database file portability: metadata travels with the file across detach/re-attach with a new alias
 statement ok
-ATTACH '__TEST_DIR__/portable.duckdb' AS orig_db;
+ATTACH '{TEST_DIR}/portable.duckdb' AS orig_db;
 
 statement ok
 USE orig_db;
@@ -119,7 +119,7 @@ statement ok
 DETACH orig_db;
 
 statement ok
-ATTACH '__TEST_DIR__/portable.duckdb' AS renamed_db;
+ATTACH '{TEST_DIR}/portable.duckdb' AS renamed_db;
 
 statement ok
 USE renamed_db;
