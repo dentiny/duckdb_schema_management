@@ -7,6 +7,7 @@
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/database_manager.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parser.hpp"
 #include "duckdb/transaction/meta_transaction.hpp"
 #include "embedded_sql.hpp"
 #include "schema_metadata.hpp"
@@ -43,9 +44,25 @@ TableIdentifier ResolveTableIdentifier(ClientContext &context, const TableIdenti
 	if (IsBlank(target.table)) {
 		throw InvalidInputException("table_name cannot be empty");
 	}
-	resolved.schema = target.schema;
-	resolved.table = target.table;
+	resolved.schema = StringUtil::Lower(target.schema);
+	resolved.table = StringUtil::Lower(target.table);
 	return resolved;
+}
+
+void ValidateNoTransactionControl(ClientContext &context, const string &sql, const char *param_name) {
+	Parser parser(context);
+	try {
+		parser.ParseQuery(sql);
+	} catch (const ParserException &) {
+		// Let ExecuteSQLOrThrow report syntax errors with the standard execution error prefix.
+		return;
+	}
+	for (const auto &stmt : parser.statements) {
+		if (stmt->type == StatementType::TRANSACTION_STATEMENT) {
+			throw InvalidInputException("%s cannot contain transaction control statements (BEGIN/COMMIT/ROLLBACK)",
+			                            param_name);
+		}
+	}
 }
 
 unique_ptr<QueryResult> ExecuteSQLOrThrow(Connection &conn, const string &query, const string &error_prefix) {
@@ -111,6 +128,8 @@ EvolveResult SchemaManager::EvolveForwardOne(ClientContext &context, const Evolv
 	if (IsBlank(request.rollback_sql)) {
 		throw InvalidInputException("rollback_sql cannot be empty");
 	}
+	ValidateNoTransactionControl(context, request.roll_forward_sql, "roll_forward_sql");
+	ValidateNoTransactionControl(context, request.rollback_sql, "rollback_sql");
 
 	auto &db = DatabaseInstance::GetDatabase(context);
 	Connection conn(db);
@@ -194,6 +213,7 @@ EvolveResult SchemaManager::ReplayToVersion(ClientContext &context, const Replay
 
 	Value table_def(LogicalType::VARCHAR);
 	for (const auto &entry : versions) {
+		ValidateNoTransactionControl(context, entry.roll_forward_sql, "roll_forward_sql");
 		ExecuteSQLOrThrow(conn, entry.roll_forward_sql,
 		                  StringUtil::Format("Failed to execute roll_forward_sql for version %lld", entry.version));
 		table_def = FetchTableDefinition(conn, target);
@@ -261,6 +281,7 @@ RollbackResult SchemaManager::RollbackN(ClientContext &context, const RollbackRe
 
 	for (int64_t i = 0; i < request.steps; i++) {
 		const auto &entry = applied[static_cast<idx_t>(i)];
+		ValidateNoTransactionControl(context, entry.rollback_sql, "rollback_sql");
 		ExecuteSQLOrThrow(conn, entry.rollback_sql,
 		                  StringUtil::Format("Failed to execute rollback_sql for version %lld", entry.version));
 		ExecutePreparedOrThrow(conn, QualifyMetadataSQL(sql::MARK_VERSION_ROLLED_BACK, target.catalog),
@@ -312,8 +333,13 @@ TableVersionInfo SchemaManager::GetTableVersion(ClientContext &context, const Ta
 vector<TableVersionInfo> SchemaManager::ListTableVersions(ClientContext &context, const string &raw_catalog,
                                                           const Value &schema_filter) {
 	const string catalog = ResolveCatalogName(context, raw_catalog);
-	if (!schema_filter.IsNull() && IsBlank(schema_filter.GetValue<string>())) {
-		throw InvalidInputException("schema_name cannot be empty");
+	Value normalized_schema_filter = schema_filter;
+	if (!schema_filter.IsNull()) {
+		const string raw_schema = schema_filter.GetValue<string>();
+		if (IsBlank(raw_schema)) {
+			throw InvalidInputException("schema_name cannot be empty");
+		}
+		normalized_schema_filter = Value(StringUtil::Lower(raw_schema));
 	}
 
 	vector<TableVersionInfo> results;
@@ -325,7 +351,7 @@ vector<TableVersionInfo> SchemaManager::ListTableVersions(ClientContext &context
 	Connection conn(db);
 
 	auto res = ExecutePreparedOrThrow(conn, QualifyMetadataSQL(sql::LIST_ALL_TABLE_VERSIONS, catalog),
-	                                  "Failed to list table versions", schema_filter);
+	                                  "Failed to list table versions", normalized_schema_filter);
 	while (auto chunk = res->Fetch()) {
 		for (idx_t row = 0; row < chunk->size(); row++) {
 			TableVersionInfo info;
