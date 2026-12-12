@@ -23,6 +23,14 @@ string CurrentCatalogName(ClientContext &context) {
 	return DatabaseManager::GetDefaultDatabase(context);
 }
 
+string ExtractCatalogNamedParam(ClientContext &context, const named_parameter_map_t &named_parameters) {
+	auto it = named_parameters.find("catalog_name");
+	if (it == named_parameters.end() || it->second.IsNull()) {
+		return CurrentCatalogName(context);
+	}
+	return it->second.GetValue<string>();
+}
+
 string ExtractSchemaNamedParam(const named_parameter_map_t &named_parameters) {
 	auto it = named_parameters.find("schema_name");
 	if (it == named_parameters.end()) {
@@ -32,7 +40,8 @@ string ExtractSchemaNamedParam(const named_parameter_map_t &named_parameters) {
 }
 
 TableIdentifier ExtractTargetIdentifier(ClientContext &context, const TableFunctionBindInput &input) {
-	return {CurrentCatalogName(context), ExtractSchemaNamedParam(input.named_parameters),
+	return {ExtractCatalogNamedParam(context, input.named_parameters),
+	        ExtractSchemaNamedParam(input.named_parameters),
 	        ExtractRequiredString(input.inputs[0], "table_name")};
 }
 
@@ -313,7 +322,7 @@ unique_ptr<FunctionData> VersionListBind(ClientContext &context, TableFunctionBi
                                          vector<LogicalType> &return_types, vector<string> &names) {
 	auto bind_data = make_uniq<VersionBindData>();
 	bind_data->single_table = false;
-	bind_data->catalog = CurrentCatalogName(context);
+	bind_data->catalog = ExtractCatalogNamedParam(context, input.named_parameters);
 	bind_data->schema_filter = ExtractOptionalVarcharParam(input.named_parameters, "schema_name");
 	AddVersionOutputColumns(return_types, names);
 	return std::move(bind_data);
@@ -363,11 +372,13 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	TableFunctionSet evolve_set("duck_schema_evolve");
 	TableFunction evolve_inline({LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, EvolveExecute,
 	                            EvolveInlineBind, SingleRowInitGlobal);
+	evolve_inline.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	evolve_inline.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	evolve_inline.named_parameters["description"] = LogicalType::VARCHAR;
 	evolve_set.AddFunction(evolve_inline);
 
 	TableFunction evolve_single({LogicalType::VARCHAR}, EvolveExecute, EvolveSingleArgBind, SingleRowInitGlobal);
+	evolve_single.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	evolve_single.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	evolve_single.named_parameters["roll_forward_sql"] = LogicalType::VARCHAR;
 	evolve_single.named_parameters["roll_forward_file"] = LogicalType::VARCHAR;
@@ -378,6 +389,7 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 
 	TableFunction replay_to({LogicalType::VARCHAR, LogicalType::BIGINT}, EvolveExecute, ReplayTargetBind,
 	                        SingleRowInitGlobal);
+	replay_to.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	replay_to.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	evolve_set.AddFunction(replay_to);
 	loader.RegisterFunction(evolve_set);
@@ -385,27 +397,32 @@ void RegisterSchemaFunctions(ExtensionLoader &loader) {
 	TableFunction evolve_file("duck_schema_evolve_file",
 	                          {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, EvolveExecute,
 	                          EvolveFileBind, SingleRowInitGlobal);
+	evolve_file.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	evolve_file.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	evolve_file.named_parameters["description"] = LogicalType::VARCHAR;
 	loader.RegisterFunction(evolve_file);
 
 	TableFunctionSet rollback_set("duck_schema_rollback");
 	TableFunction rollback_one({LogicalType::VARCHAR}, RollbackExecute, RollbackBind, SingleRowInitGlobal);
+	rollback_one.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	rollback_one.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	rollback_set.AddFunction(rollback_one);
 
 	TableFunction rollback_n({LogicalType::VARCHAR, LogicalType::BIGINT}, RollbackExecute, RollbackBind,
 	                         SingleRowInitGlobal);
+	rollback_n.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	rollback_n.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	rollback_set.AddFunction(rollback_n);
 	loader.RegisterFunction(rollback_set);
 
 	TableFunctionSet version_set("duck_schema_version");
 	TableFunction version_single({LogicalType::VARCHAR}, VersionExecute, VersionSingleBind, VersionInitGlobal);
+	version_single.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	version_single.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	version_set.AddFunction(version_single);
 
 	TableFunction version_all({}, VersionExecute, VersionListBind, VersionInitGlobal);
+	version_all.named_parameters["catalog_name"] = LogicalType::VARCHAR;
 	version_all.named_parameters["schema_name"] = LogicalType::VARCHAR;
 	version_set.AddFunction(version_all);
 	loader.RegisterFunction(version_set);
