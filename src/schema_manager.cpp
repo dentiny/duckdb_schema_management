@@ -50,7 +50,7 @@ TableIdentifier ResolveTableIdentifier(ClientContext &context, const TableIdenti
 }
 
 void ValidateNoTransactionControl(ClientContext &context, const string &sql, const char *param_name) {
-	Parser parser(context);
+	Parser parser(context.GetParserOptions());
 	try {
 		parser.ParseQuery(sql);
 	} catch (const ParserException &) {
